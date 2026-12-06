@@ -49,6 +49,7 @@ python train.py --resume checkpoints/az_latest.pt   # continue numbering
 ```
 
 Flags: `--iters` (100), `--games` (128), `--sims` (100), `--steps` (200), `--workers` (all CPUs), `--save-every` (5), `--bench-every` (10), `--out` (`checkpoints`), `--resume`. About 2.5 min per iteration on a 4-core laptop.
+Note: `--resume` _does not_ save the buffer of games; instead it only loads the weights from the most recent checkpoint.
 
 ## Arena
 
@@ -69,7 +70,6 @@ python -m unittest
 ## Results
 
 ![AlphaFlip learning curve](data/learning_curve.png)
-Also, when ran on [OthelloClub's](https://othelloclub.com/en) [FlipLab](https://othelloclub.com/en/flipsight/lab) under the name *othell0*, AlphaFlip (using az_latest.pt) peaked at a rating of 2059 (Glicko-2).
 
 200-game matches with `az_final.pt` (`data/results_final.txt`; wins–draws-losses (draws)):
 
@@ -83,7 +83,9 @@ Also, when ran on [OthelloClub's](https://othelloclub.com/en) [FlipLab](https://
 | `mcts-100` vs `minimax-positional-4` | 109–6-85 |
 | `minimax-positional-4` vs `minimax-4` | 171–2-27 |
 
-AlphaFlip wins over 93% against all classical bots tested at 100 sims.
+AlphaFlip wins over 93% against all classical bots tested against with 100 sims.
+
+Also, when ran on [OthelloClub's](https://othelloclub.com/en) [FlipLab](https://othelloclub.com/en/flipsight/lab) under the name _othell0_, AlphaFlip (using az_latest.pt) peaked at a rating of 2059 (Glicko-2) on 12/5/2026.
 
 ## FlipSight
 
