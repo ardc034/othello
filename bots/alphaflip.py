@@ -31,7 +31,7 @@ def encode(game: OthelloGame, b=None) -> np.ndarray:
     return np.stack([b == me, b == -me, legal]).astype(np.float32)
 
 
-# ---------------------------------------------------------------- network
+# network
 class ResBlock(nn.Module):
     def __init__(self, ch):
         super().__init__()
@@ -150,7 +150,7 @@ def predict(net, game):
     return as_evaluator(net)(game)
 
 
-# ----------------------------------------------------------------- search
+# search
 class AFNode:
     __slots__ = ("state", "parent", "move", "mover", "P", "N", "W", "children")
 
