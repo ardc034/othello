@@ -85,7 +85,7 @@ python -m unittest
 
 AlphaFlip wins over 93% against all classical bots tested against with 100 sims.
 
-Also, when ran on [OthelloClub's](https://othelloclub.com/en) [FlipLab](https://othelloclub.com/en/flipsight/lab) under the name _othell0_, AlphaFlip (using az_latest.pt) peaked at a rating of 2059 (Glicko-2) on 12/5/2026.
+Also, when ran on [OthelloClub's](https://othelloclub.com/en) [FlipLab](https://othelloclub.com/en/flipsight/lab) under the name _othell0_, AlphaFlip (using az_latest.pt) peaked at a rating of 2096 (Glicko-2) on 12/5/2026.
 
 ## FlipSight
 
