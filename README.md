@@ -70,19 +70,19 @@ python -m unittest
 
 ![AlphaFlip learning curve](data/learning_curve.png)
 
-200-game matches with `az_final.pt` (`data/results_final.txt`; wins–losses (draws)):
+200-game matches with `az_final.pt` (`data/results_final.txt`; wins–draws-losses (draws)):
 
 | Match | Result |
 | --- | --- |
-| `az-100` vs `mcts-100` | 198–1 (1) |
-| `az-100` vs `minimax-positional-4` | 186–11 (3) |
-| `az-100` vs `minimax-4` | 192–8 |
-| `az-400` vs `minimax-positional-4` | 196–4 |
-| `az-400` vs `az-100` | 162–29 (9) |
-| `mcts-100` vs `minimax-positional-4` | 109–85 (6) |
-| `minimax-positional-4` vs `minimax-4` | 171–27 (2) |
+| `az-100` vs `mcts-100` | 198–1-1 |
+| `az-100` vs `minimax-positional-4` | 186–3-11 |
+| `az-100` vs `minimax-4` | 192–0-8 |
+| `az-400` vs `minimax-positional-4` | 196–0-4 |
+| `az-400` vs `az-100` | 162–9-29 |
+| `mcts-100` vs `minimax-positional-4` | 109–6-85 |
+| `minimax-positional-4` vs `minimax-4` | 171–2-27 |
 
-AlphaFlip wins over 93% against every classical bot at 100 sims; the final network beat the previous one 136–55 (≈ +150 Elo).
+AlphaFlip wins over 93% against every classical bot at 100 sims.
 
 ## FlipSight
 
