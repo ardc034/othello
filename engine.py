@@ -1,8 +1,4 @@
-"""Othello rules: legal moves, playing a move, passing, scoring and the winner.
-
-The starting position is the mirror image of the standard one (d4 is black). See the
-README's "Board and colors" section for why, and where columns are mirrored back.
-"""
+"""Rules for Othello"""
 
 BLACK, WHITE, EMPTY = 1, -1, 0
 BOARD_SIZE = 8
@@ -21,9 +17,9 @@ def make_init_board():
     return board
 
 
-# _RAYS[r][c]: the rays leaving (r, c) in each direction, as (first_row, first_col, rest)
-# where rest is a tuple of the squares beyond the first. Rays shorter than 2 squares are
-# dropped, because a move needs at least one disc to flip plus its own disc beyond it.
+""" _RAYS[r][c]: the rays leaving (r, c) in each direction, as (first_row, first_col, rest)
+where rest is a tuple of the squares beyond the first. Rays shorter than 2 squares are
+dropped, because a move needs at least one disc to flip plus its own disc beyond it."""
 _RAYS = [[None] * BOARD_SIZE for _ in range(BOARD_SIZE)]
 for _r in range(BOARD_SIZE):
     for _c in range(BOARD_SIZE):
@@ -46,8 +42,7 @@ class OthelloGame:
     """A game in progress. `current_player` is BLACK or WHITE, or EMPTY once the game is over.
 
     Passes are automatic: after a move, if the opponent has no legal move the same player
-    moves again, and if neither side can move the game is over.
-    """
+    moves again, and if neither side can move the game is over."""
 
     def __init__(self, board=None, cur_player=None):
         self.board = make_init_board() if board is None else board
