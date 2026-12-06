@@ -42,7 +42,7 @@ def _load(state_dict):
     return net
 
 
-# ---------------------------------------------------------------- self-play
+# self-play
 def _init_worker():
     torch.set_num_threads(1)
 
@@ -71,7 +71,7 @@ def self_play_batch(args):
     return [ex for game in games for ex in game]
 
 
-# ----------------------------------------------------------------- training
+# training
 def augment(x, pi):
     """Random one of the 8 board symmetries (the rules are fully symmetric)."""
     k = random.randrange(4)
@@ -104,7 +104,7 @@ def train_steps(net, opt, buf, steps, bs=256):
     return tot_p / steps, tot_v / steps
 
 
-# --------------------------------------------------------------- benchmark
+# benchmark
 def bench_batch(args):
     """Worker task: play the net against one opponent, with A_black taken from `flags`."""
     state_dict, sims, opponent, flags, seed = args
@@ -128,7 +128,7 @@ def benchmark(net, pool, workers, sims=100, games=40):
     return {opp: (r.count("A"), r.count("B"), r.count("draw")) for opp, r in res.items()}
 
 
-# -------------------------------------------------------------------- main
+# main
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--iters", type=int, default=100, help="iterations to run")
@@ -181,7 +181,7 @@ def main():
             t1 = perf_counter()
             lp, lv = train_steps(net, opt, buf, args.steps)
             t_train = perf_counter() - t1
-            torch.save(net.state_dict(), os.path.join(out, "az_latest.pt"))
+            torch.save(net.state_dict(), os.path.join(out, "az_latest.pt"))        # only saves weights
             print(f"iter {it}: buffer={len(buf)} selfplay={t_sp:.0f}s train={t_train:.0f}s "
                   f"policy_loss={lp:.3f} value_loss={lv:.3f} elapsed={(perf_counter() - run_start) / 60:.0f}m",
                   flush=True)
