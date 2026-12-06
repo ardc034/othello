@@ -69,6 +69,7 @@ python -m unittest
 ## Results
 
 ![AlphaFlip learning curve](data/learning_curve.png)
+Also, when ran on [OthelloClub's](https://othelloclub.com/en) [FlipLab](https://othelloclub.com/en/flipsight/lab) under the name *othell0*, AlphaFlip (using az_latest.pt) peaked at a rating of 2059 (Glicko-2).
 
 200-game matches with `az_final.pt` (`data/results_final.txt`; wins–draws-losses (draws)):
 
