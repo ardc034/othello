@@ -1,0 +1,92 @@
+---------------
+random: 4
+az-bot: 196
+draw: 0
+game time (parallel, summed): 285.15 seconds
+---------------
+random: 31
+minimax-4: 166
+draw: 3
+game time (parallel, summed): 124.81 seconds
+---------------
+random: 10
+minimax-positional-4: 188
+draw: 2
+game time (parallel, summed): 179.35 seconds
+---------------
+random: 33
+mcts-10: 163
+draw: 4
+game time (parallel, summed): 51.18 seconds
+---------------
+random: 3
+mcts-50: 194
+draw: 3
+game time (parallel, summed): 211.74 seconds
+---------------
+random: 1
+mcts-100: 199
+draw: 0
+game time (parallel, summed): 416.73 seconds
+---------------
+az-bot: 130
+minimax-4: 70
+draw: 0
+game time (parallel, summed): 317.24 seconds
+---------------
+az-bot: 115
+minimax-positional-4: 80
+draw: 5
+game time (parallel, summed): 394.60 seconds
+---------------
+az-bot: 195
+mcts-10: 5
+draw: 0
+game time (parallel, summed): 384.68 seconds
+---------------
+az-bot: 187
+mcts-50: 12
+draw: 1
+game time (parallel, summed): 624.12 seconds
+---------------
+az-bot: 167
+mcts-100: 31
+draw: 2
+game time (parallel, summed): 871.51 seconds
+---------------
+minimax-4: 26
+minimax-positional-4: 169
+draw: 5
+game time (parallel, summed): 220.21 seconds
+---------------
+minimax-4: 109
+mcts-10: 87
+draw: 4
+game time (parallel, summed): 133.42 seconds
+---------------
+minimax-4: 22
+mcts-50: 176
+draw: 2
+game time (parallel, summed): 320.12 seconds
+---------------
+minimax-4: 15
+mcts-100: 185
+draw: 0
+game time (parallel, summed): 531.22 seconds
+---------------
+minimax-positional-4: 156
+mcts-10: 41
+draw: 3
+game time (parallel, summed): 196.24 seconds
+---------------
+minimax-positional-4: 92
+mcts-50: 100
+draw: 8
+game time (parallel, summed): 373.70 seconds
+---------------
+minimax-positional-4: 100
+mcts-100: 93
+draw: 7
+game time (parallel, summed): 596.89 seconds
+
+---------------------------------------------------------

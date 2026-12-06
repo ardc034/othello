@@ -1,0 +1,100 @@
+---------------
+az-10: 198
+random: 2
+draw: 0
+game time (parallel, summed): 315.04 seconds
+---------------
+az-10: 139
+minimax-4: 61
+draw: 0
+game time (parallel, summed): 455.99 seconds
+---------------
+az-10: 99
+minimax-positional-4: 91
+draw: 10
+game time (parallel, summed): 487.22 seconds
+---------------
+az-10: 189
+mcts-10: 11
+draw: 0
+game time (parallel, summed): 364.21 seconds
+---------------
+az-10: 182
+mcts-50: 17
+draw: 1
+game time (parallel, summed): 738.90 seconds
+---------------
+az-10: 170
+mcts-100: 27
+draw: 3
+game time (parallel, summed): 951.62 seconds
+---------------
+az-100: 200
+random: 0
+draw: 0
+game time (parallel, summed): 2740.08 seconds
+---------------
+az-100: 196
+minimax-4: 4
+draw: 0
+game time (parallel, summed): 3005.36 seconds
+---------------
+az-100: 185
+minimax-positional-4: 15
+draw: 0
+game time (parallel, summed): 2618.48 seconds
+---------------
+az-100: 199
+mcts-10: 1
+draw: 0
+game time (parallel, summed): 2748.83 seconds
+---------------
+az-100: 198
+mcts-50: 2
+draw: 0
+game time (parallel, summed): 3271.02 seconds
+---------------
+az-100: 198
+mcts-100: 2
+draw: 0
+game time (parallel, summed): 3265.15 seconds
+---------------
+az-400: 197
+minimax-4: 3
+draw: 0
+game time (parallel, summed): 10534.50 seconds
+---------------
+az-400: 185
+minimax-positional-4: 15
+draw: 0
+game time (parallel, summed): 9552.74 seconds
+---------------
+az-400: 197
+mcts-100: 2
+draw: 1
+game time (parallel, summed): 10484.04 seconds
+---------------
+az-50: 185
+minimax-4: 15
+draw: 0
+game time (parallel, summed): 1662.03 seconds
+---------------
+az-50: 161
+minimax-positional-4: 36
+draw: 3
+game time (parallel, summed): 1410.60 seconds
+---------------
+az-50: 190
+mcts-100: 9
+draw: 1
+game time (parallel, summed): 1959.78 seconds
+---------------
+az-75: 170
+minimax-positional-4: 30
+draw: 0
+game time (parallel, summed): 5993.70 seconds
+---------------
+az-75: 195
+mcts-100: 5
+draw: 0
+game time (parallel, summed): 6563.89 seconds

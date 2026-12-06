@@ -1,0 +1,300 @@
+---------------
+checkpoints/az_iter10.pt@100: 31
+minimax-positional-4: 7
+draw: 2
+game time (parallel, summed): 149.71 seconds
+---------------
+checkpoints/az_iter5.pt@100: 24
+minimax-positional-4: 15
+draw: 1
+game time (parallel, summed): 165.84 seconds
+---------------
+checkpoints/az_iter5.pt@100: 32
+mcts-100: 7
+draw: 1
+game time (parallel, summed): 216.20 seconds
+---------------
+checkpoints/az_iter10.pt@100: 39
+mcts-100: 1
+draw: 0
+game time (parallel, summed): 207.12 seconds
+---------------
+checkpoints/az_iter15.pt@100: 35
+minimax-positional-4: 5
+draw: 0
+game time (parallel, summed): 142.85 seconds
+---------------
+checkpoints/az_iter15.pt@100: 39
+mcts-100: 1
+draw: 0
+game time (parallel, summed): 199.33 seconds
+---------------
+checkpoints/az_iter20.pt@100: 39
+minimax-positional-4: 1
+draw: 0
+game time (parallel, summed): 143.00 seconds
+---------------
+checkpoints/az_iter20.pt@100: 40
+mcts-100: 0
+draw: 0
+game time (parallel, summed): 201.95 seconds
+---------------
+checkpoints/az_iter25.pt@100: 34
+minimax-positional-4: 6
+draw: 0
+game time (parallel, summed): 139.91 seconds
+---------------
+checkpoints/az_iter25.pt@100: 40
+mcts-100: 0
+draw: 0
+game time (parallel, summed): 200.87 seconds
+---------------
+checkpoints/az_iter30.pt@100: 40
+minimax-positional-4: 0
+draw: 0
+game time (parallel, summed): 145.44 seconds
+---------------
+checkpoints/az_iter30.pt@100: 40
+mcts-100: 0
+draw: 0
+game time (parallel, summed): 193.47 seconds
+---------------
+checkpoints/az_iter35.pt@100: 36
+minimax-positional-4: 4
+draw: 0
+game time (parallel, summed): 138.18 seconds
+---------------
+checkpoints/az_iter35.pt@100: 40
+mcts-100: 0
+draw: 0
+game time (parallel, summed): 192.57 seconds
+---------------
+checkpoints/az_iter40.pt@100: 37
+minimax-positional-4: 3
+draw: 0
+game time (parallel, summed): 125.37 seconds
+---------------
+checkpoints/az_iter40.pt@100: 40
+mcts-100: 0
+draw: 0
+game time (parallel, summed): 188.75 seconds
+---------------
+checkpoints/az_iter45.pt@100: 39
+minimax-positional-4: 1
+draw: 0
+game time (parallel, summed): 136.68 seconds
+---------------
+checkpoints/az_iter45.pt@100: 40
+mcts-100: 0
+draw: 0
+game time (parallel, summed): 187.70 seconds
+---------------
+checkpoints/az_iter50.pt@100: 38
+minimax-positional-4: 2
+draw: 0
+game time (parallel, summed): 128.87 seconds
+---------------
+checkpoints/az_iter50.pt@100: 40
+mcts-100: 0
+draw: 0
+game time (parallel, summed): 187.07 seconds
+---------------
+checkpoints/az_iter55.pt@100: 35
+minimax-positional-4: 5
+draw: 0
+game time (parallel, summed): 127.30 seconds
+---------------
+checkpoints/az_iter55.pt@100: 40
+mcts-100: 0
+draw: 0
+game time (parallel, summed): 186.72 seconds
+---------------
+checkpoints/az_iter60.pt@100: 38
+minimax-positional-4: 2
+draw: 0
+game time (parallel, summed): 134.22 seconds
+---------------
+checkpoints/az_iter60.pt@100: 39
+mcts-100: 1
+draw: 0
+game time (parallel, summed): 183.40 seconds
+---------------
+checkpoints/az_iter65.pt@100: 40
+minimax-positional-4: 0
+draw: 0
+game time (parallel, summed): 134.40 seconds
+---------------
+checkpoints/az_iter65.pt@100: 40
+mcts-100: 0
+draw: 0
+game time (parallel, summed): 187.40 seconds
+---------------
+checkpoints/az_iter70.pt@100: 39
+minimax-positional-4: 1
+draw: 0
+game time (parallel, summed): 134.05 seconds
+---------------
+checkpoints/az_iter70.pt@100: 39
+mcts-100: 0
+draw: 1
+game time (parallel, summed): 188.42 seconds
+---------------
+checkpoints/az_iter75.pt@100: 38
+minimax-positional-4: 2
+draw: 0
+game time (parallel, summed): 133.31 seconds
+---------------
+checkpoints/az_iter75.pt@100: 40
+mcts-100: 0
+draw: 0
+game time (parallel, summed): 186.65 seconds
+---------------
+checkpoints/az_iter80.pt@100: 36
+minimax-positional-4: 4
+draw: 0
+game time (parallel, summed): 129.17 seconds
+---------------
+checkpoints/az_iter80.pt@100: 40
+mcts-100: 0
+draw: 0
+game time (parallel, summed): 189.55 seconds
+---------------
+checkpoints/az_iter85.pt@100: 36
+minimax-positional-4: 4
+draw: 0
+game time (parallel, summed): 132.62 seconds
+---------------
+checkpoints/az_iter85.pt@100: 40
+mcts-100: 0
+draw: 0
+game time (parallel, summed): 186.83 seconds
+---------------
+checkpoints/az_iter90.pt@100: 38
+minimax-positional-4: 2
+draw: 0
+game time (parallel, summed): 132.03 seconds
+---------------
+checkpoints/az_iter90.pt@100: 40
+mcts-100: 0
+draw: 0
+game time (parallel, summed): 188.02 seconds
+---------------
+checkpoints/az_iter95.pt@100: 37
+minimax-positional-4: 1
+draw: 2
+game time (parallel, summed): 128.57 seconds
+---------------
+checkpoints/az_iter95.pt@100: 40
+mcts-100: 0
+draw: 0
+game time (parallel, summed): 184.30 seconds
+---------------
+checkpoints/az_iter100.pt@100: 37
+minimax-positional-4: 3
+draw: 0
+game time (parallel, summed): 125.24 seconds
+---------------
+checkpoints/az_iter100.pt@100: 40
+mcts-100: 0
+draw: 0
+game time (parallel, summed): 185.59 seconds
+---------------
+checkpoints/az_iter105.pt@100: 35
+minimax-positional-4: 5
+draw: 0
+game time (parallel, summed): 133.44 seconds
+---------------
+checkpoints/az_iter105.pt@100: 40
+mcts-100: 0
+draw: 0
+game time (parallel, summed): 187.75 seconds
+---------------
+checkpoints/az_iter110.pt@100: 38
+minimax-positional-4: 2
+draw: 0
+game time (parallel, summed): 130.66 seconds
+---------------
+checkpoints/az_iter110.pt@100: 40
+mcts-100: 0
+draw: 0
+game time (parallel, summed): 185.10 seconds
+---------------
+checkpoints/az_iter115.pt@100: 39
+minimax-positional-4: 1
+draw: 0
+game time (parallel, summed): 133.80 seconds
+---------------
+checkpoints/az_iter115.pt@100: 40
+mcts-100: 0
+draw: 0
+game time (parallel, summed): 190.67 seconds
+---------------
+checkpoints/az_iter120.pt@100: 37
+minimax-positional-4: 3
+draw: 0
+game time (parallel, summed): 133.53 seconds
+---------------
+checkpoints/az_iter120.pt@100: 38
+mcts-100: 2
+draw: 0
+game time (parallel, summed): 179.94 seconds
+---------------
+checkpoints/az_iter125.pt@100: 39
+minimax-positional-4: 1
+draw: 0
+game time (parallel, summed): 135.03 seconds
+---------------
+checkpoints/az_iter125.pt@100: 40
+mcts-100: 0
+draw: 0
+game time (parallel, summed): 187.33 seconds
+---------------
+checkpoints/az_iter130.pt@100: 38
+minimax-positional-4: 2
+draw: 0
+game time (parallel, summed): 133.76 seconds
+---------------
+checkpoints/az_iter130.pt@100: 40
+mcts-100: 0
+draw: 0
+game time (parallel, summed): 188.93 seconds
+---------------
+checkpoints/az_iter135.pt@100: 40
+minimax-positional-4: 0
+draw: 0
+game time (parallel, summed): 135.10 seconds
+---------------
+checkpoints/az_iter135.pt@100: 39
+mcts-100: 1
+draw: 0
+game time (parallel, summed): 184.73 seconds
+---------------
+checkpoints/az_iter140.pt@100: 39
+minimax-positional-4: 0
+draw: 1
+game time (parallel, summed): 138.96 seconds
+---------------
+checkpoints/az_iter140.pt@100: 40
+mcts-100: 0
+draw: 0
+game time (parallel, summed): 189.14 seconds
+---------------
+checkpoints/az_iter145.pt@100: 38
+minimax-positional-4: 2
+draw: 0
+game time (parallel, summed): 133.34 seconds
+---------------
+checkpoints/az_iter145.pt@100: 39
+mcts-100: 1
+draw: 0
+game time (parallel, summed): 174.61 seconds
+---------------
+checkpoints/az_iter150.pt@100: 36
+minimax-positional-4: 4
+draw: 0
+game time (parallel, summed): 125.44 seconds
+---------------
+checkpoints/az_iter150.pt@100: 40
+mcts-100: 0
+draw: 0
+game time (parallel, summed): 147.00 seconds
