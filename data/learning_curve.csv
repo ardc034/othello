@@ -1,4 +1,6 @@
 iteration,opponent,sims,wins,losses,draws,score,ci95
+1,minimax-positional-4,100,7,33,0,0.1750,0.1178
+1,mcts-100,100,7,33,0,0.1750,0.1178
 5,minimax-positional-4,100,24,15,1,0.6125,0.1510
 5,mcts-100,100,32,7,1,0.8125,0.1210
 10,minimax-positional-4,100,31,7,2,0.8000,0.1240
