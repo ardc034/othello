@@ -22,7 +22,7 @@ pip install -r requirements.txt    # Python 3.9+; run everything from the projec
 
 **Default model:** `checkpoints/az_latest.pt` if it exists, else `az_final.pt`. Pass a path explicitly to use another.
 
-**Board:** `game.board[row][col]` holds `BLACK = 1`, `WHITE = -1` or `EMPTY = 0`. Row 0 is rank 1 and column 0 is file a. Games start from the standard position: d4 and e5 white, e4 and d5 black.
+**Board:** `game.board[row][col]` holds `BLACK = 1`, `WHITE = -1` or `EMPTY = 0`. Row 0 is rank 1 and column 0 is file a. Games start from the standard position: d4 and e5 black, e4 and d5 white.
 
 ## Play
 
