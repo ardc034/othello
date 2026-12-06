@@ -83,7 +83,7 @@ Also, when ran on [OthelloClub's](https://othelloclub.com/en) [FlipLab](https://
 | `mcts-100` vs `minimax-positional-4` | 109–6-85 |
 | `minimax-positional-4` vs `minimax-4` | 171–2-27 |
 
-AlphaFlip wins over 93% against every classical bot at 100 sims.
+AlphaFlip wins over 93% against all classical bots tested at 100 sims.
 
 ## FlipSight
 
