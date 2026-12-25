@@ -1,6 +1,5 @@
 matplotlib
 numpy
 torch
-pygame-ce  # or pygame; both provide `import pygame`
-fastapi
-uvicorn
+onnx        # onnx and onnxscript: only for web/pages/build.py
+onnxscript

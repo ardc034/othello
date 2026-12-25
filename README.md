@@ -1,6 +1,6 @@
 # Othello
 
-Othello with minimax, MCTS, and **AlphaFlip**, an AlphaZero-style bot (residual network + PUCT) trained by self-play. Includes a web app, a pygame board, a bot arena, and a FlipSight online-match connector.
+Othello with minimax, MCTS, and **AlphaFlip**, an AlphaZero-style bot (residual network + PUCT) trained by self-play. Includes a web app, a bot arena, and a FlipSight online-match connector.
 
 | Path | Contents |
 | --- | --- |
@@ -8,8 +8,7 @@ Othello with minimax, MCTS, and **AlphaFlip**, an AlphaZero-style bot (residual 
 | `bots/` | `minimax.py`, `mcts.py`, `alphaflip.py` (network, `az_bot`), `puct.py` (PUCT search) |
 | `train.py` | Self-play training |
 | `arena.py` | Tournaments, checkpoint comparisons, learning curves |
-| `web/` | Web app: FastAPI backend (`app.py`) and browser frontend (`static/index.html`); `pages/` builds the GitHub Pages version |
-| `visualizer.py` | Pygame GUI |
+| `web/` | Web app, which runs entirely in the browser; `pages/build.py` builds it |
 | `tools/` | FlipSight connector and AlphaFlip engine |
 | `az_final.pt` | Tracked trained weights (iteration 150) |
 | `checkpoints/` | Training output, untracked |
@@ -27,47 +26,27 @@ pip install -r requirements.txt    # Python 3.9+; run everything from the projec
 
 ## Play
 
-### Web
+Online at https://ardc034.github.io/othello/, or locally:
 
 ```bash
-python -m uvicorn web.app:app    # then open http://127.0.0.1:8000
+python web/pages/build.py
+python -m http.server -d _site    # then open http://127.0.0.1:8000
 ```
+
+There is no game server: Pyodide runs the Python code in a web worker, and ONNX Runtime Web runs the network, exported from `az_final.pt`.
 
 Choose the bot, its strength, and whether you go first (black) or second (white). Changing the bot or strength applies from its next move; changing the order starts a new game.
 
 | Bot | Strength setting | Default | Max |
 | --- | --- | --- | --- |
-| AlphaFlip (default model) | Simulations | 400 | 2000 |
+| AlphaFlip (`az_final.pt`) | Simulations | 400 | 2000 |
 | MCTS | Iterations | 1000 | 10000 |
 | Minimax (positional) | Search depth | 4 | 7 |
 | Minimax (disc count) | Search depth | 4 | 7 |
 
-Bots and limits are defined in `BOTS` in `web/shared.py`. The server keeps no game state: the browser sends the board with each request. API docs are at `/docs`.
+Bots and limits are defined in `BOTS` in `web/pages/browser.py`.
 
-### GitHub Pages
-
-The same page also runs without a server: Pyodide runs the Python code in a web worker, and ONNX Runtime Web runs the network, exported from `az_final.pt`. `.github/workflows/pages.yml` builds and deploys it on every push to `main` (needs Settings > Pages > Source: GitHub Actions). To try it locally:
-
-```bash
-pip install onnx onnxscript
-python web/pages/build.py
-python -m http.server -d _site    # then open http://127.0.0.1:8000
-```
-
-### Pygame
-
-```bash
-python visualizer.py    # vs AlphaFlip, 400 sims; click to move, q to quit
-```
-
-```python
-import visualizer
-visualizer.play()                      # two players
-visualizer.play_minimax(depth=3)
-visualizer.play_mcts(iters=100)
-visualizer.play_az(sims=100, save_path="checkpoints/az_iter100.pt")
-visualizer.Visualizer(my_bot).run()    # my_bot(game, color) -> (row, col)
-```
+`.github/workflows/pages.yml` builds and deploys the site to GitHub Pages on every push to `main` (needs Settings > Pages > Source: GitHub Actions).
 
 ## Train
 

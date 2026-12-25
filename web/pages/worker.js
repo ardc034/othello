@@ -6,7 +6,7 @@ import * as ort from "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/o
 ort.env.wasm.wasmPaths = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/";
 ort.env.wasm.numThreads = 1;    // threads need response headers that GitHub Pages cannot set
 
-const FILES = ["engine.py", "puct.py", "mcts.py", "minimax.py", "shared.py", "browser.py"];
+const FILES = ["engine.py", "puct.py", "mcts.py", "minimax.py", "browser.py"];
 
 async function load(path) {
     const res = await fetch(path);

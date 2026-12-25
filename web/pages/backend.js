@@ -1,4 +1,4 @@
-// Same api() as web/static/backend.js, answered by Python running in a web worker.
+// api(path, body), answered by Python running in a web worker (worker.js).
 const worker = new Worker("worker.js", { type: "module" });
 const pending = new Map();
 let nextId = 0;
