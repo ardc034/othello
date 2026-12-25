@@ -9,7 +9,8 @@ from pydantic import BaseModel, Field
 
 from bots import az_bot, mcts, minimax, minimax_positional
 from bots.alphaflip import Evaluator, Net
-from engine import BLACK, WHITE, OthelloGame
+from engine import OthelloGame
+from web.shared import BOTS, to_json
 
 ROOT = Path(__file__).resolve().parent.parent
 latest = ROOT / "checkpoints" / "az_latest.pt"
@@ -20,25 +21,12 @@ net.load_state_dict(torch.load(model_path, map_location="cpu", weights_only=True
 evaluator = Evaluator(net)
 search_lock = Lock()
 
-# "strength" is simulations, iterations or search depth, depending on the bot.
 # choose(game, strength) -> (row, col)
-BOTS = {
-    "alphaflip": {
-        "name": "AlphaFlip", "strength": "Simulations", "default": 400, "max": 2000,
-        "choose": lambda game, n: az_bot(evaluator, n)(game),
-    },
-    "mcts": {
-        "name": "MCTS", "strength": "Iterations", "default": 1000, "max": 10000,
-        "choose": mcts,
-    },
-    "minimax-positional": {
-        "name": "Minimax (positional)", "strength": "Search depth", "default": 4, "max": 7,
-        "choose": lambda game, n: minimax_positional(game, game.current_player, n)[1],
-    },
-    "minimax": {
-        "name": "Minimax (disc count)", "strength": "Search depth", "default": 4, "max": 7,
-        "choose": lambda game, n: minimax(game, game.current_player, n)[1],
-    },
+CHOOSE = {
+    "alphaflip": lambda game, n: az_bot(evaluator, n)(game),
+    "mcts": mcts,
+    "minimax-positional": lambda game, n: minimax_positional(game, game.current_player, n)[1],
+    "minimax": lambda game, n: minimax(game, game.current_player, n)[1],
 }
 
 app = FastAPI(title="Othello")
@@ -61,24 +49,9 @@ class BotRequest(Position):
     strength: int = Field(default=400, ge=1)
 
 
-def to_json(game, last_move=None):
-    over = game.game_over()
-    return {
-        "board": game.board,
-        "player": game.current_player,
-        "legal_moves": [] if over else game.legal_moves(),
-        "score": {"black": game.score(BLACK), "white": game.score(WHITE)},
-        "winner": game.winner() if over else None,
-        "last_move": last_move,
-    }
-
-
 @app.get("/api/bots")
 def list_bots():
-    return {
-        key: {k: v for k, v in bot.items() if k != "choose"}
-        for key, bot in BOTS.items()
-    }
+    return BOTS
 
 
 @app.get("/api/new")
@@ -106,7 +79,7 @@ def bot_move(req: BotRequest):
     if not game.has_move(req.player):
         raise HTTPException(400, "no legal moves")
     with search_lock:
-        move = bot["choose"](game, req.strength)
+        move = CHOOSE[req.bot](game, req.strength)
     game.play_move(*move)
     return to_json(game, move)
 

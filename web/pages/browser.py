@@ -1,0 +1,74 @@
+"""The API of web/app.py for the browser: worker.js calls handle() through Pyodide.
+
+The build puts this next to engine.py, shared.py and the bot modules, so it imports them by
+their bare names.
+"""
+import json
+
+import numpy as np
+from pyodide.ffi import to_js
+
+from engine import OthelloGame
+from mcts import mcts
+from minimax import minimax, minimax_positional
+from puct import encode, search_gen
+from shared import BOTS, to_json
+
+CACHE_SIZE = 50_000
+cache = {}          # encoded position -> (logits, value)
+network = None      # async JS function: Float32Array(192) -> [logits, value]
+
+
+def set_network(fn):
+    global network
+    network = fn
+
+
+async def evaluate(game):
+    x = encode(game)
+    key = x.tobytes()
+    if key not in cache:
+        logits, value = await network(to_js(x.ravel()))
+        if len(cache) >= CACHE_SIZE:
+            cache.clear()
+        cache[key] = np.asarray(logits.to_py()), value
+    return cache[key]
+
+
+async def alphaflip(game, sims):
+    """AZBot's search, awaiting the network whenever the search generator asks for it."""
+    gen = search_gen(game, None, sims)
+    answer = None
+    while True:
+        try:
+            _, position = gen.send(answer)
+        except StopIteration as stop:
+            return max(stop.value.children, key=lambda c: c.N).move
+        answer = await evaluate(position)
+
+
+async def choose(bot, game, n):
+    if bot == "alphaflip":
+        return await alphaflip(game, n)
+    if bot == "mcts":
+        return mcts(game, n)
+    search = {"minimax": minimax, "minimax-positional": minimax_positional}[bot]
+    return search(game, game.current_player, n)[1]
+
+
+async def handle(path, body):
+    """Answer one request; `body` and the result are JSON strings."""
+    req = json.loads(body)
+    if path == "/api/bots":
+        return json.dumps(BOTS)
+    if path == "/api/new":
+        return json.dumps(to_json(OthelloGame()))
+    game = OthelloGame(req["board"], req["player"])
+    if path == "/api/play":
+        move = req["row"], req["col"]
+    elif path == "/api/bot":
+        move = await choose(req["bot"], game, req["strength"])
+    else:
+        raise ValueError(f"unknown path {path}")
+    game.play_move(*move)
+    return json.dumps(to_json(game, move))

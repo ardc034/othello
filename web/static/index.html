@@ -29,9 +29,11 @@
                 </select>
             </label>
         </div>
-        <div id="status"></div>
+        <div id="status">Loading...</div>
         <div id="board"></div>
         <button id="new">New game</button>
+        <!-- api(path, body). The GitHub Pages build swaps in web/pages/backend.js. -->
+        <script src="backend.js"></script>
         <script>
             const botSelect = document.getElementById("bot");
             const strengthInput = document.getElementById("strength");
@@ -41,16 +43,6 @@
             let human = 1;              // 1 = black (goes first), -1 = white
             let bots = {}, strength = 0;
             let state = null, busy = false;
-
-            async function api(path, body) {
-                const res = await fetch(path, body && {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify(body)
-                });
-                if (!res.ok) throw new Error(`${res.status}: ${await res.text()}`);
-                return res.json()
-            }
 
             function render() {
                 const legal = new Set(state.legal_moves.map(String));

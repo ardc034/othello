@@ -16,3 +16,6 @@ checkpoints/
 .idea/
 .DS_Store
 Thumbs.db
+
+# GitHub Pages build (web/pages/build.py)
+_site/

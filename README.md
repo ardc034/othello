@@ -5,10 +5,10 @@ Othello with minimax, MCTS, and **AlphaFlip**, an AlphaZero-style bot (residual 
 | Path | Contents |
 | --- | --- |
 | `engine.py` | Rules (`OthelloGame`) |
-| `bots/` | `minimax.py`, `mcts.py`, `alphaflip.py` (network, PUCT, `az_bot`) |
+| `bots/` | `minimax.py`, `mcts.py`, `alphaflip.py` (network, `az_bot`), `puct.py` (PUCT search) |
 | `train.py` | Self-play training |
 | `arena.py` | Tournaments, checkpoint comparisons, learning curves |
-| `web/` | Web app: FastAPI backend (`app.py`) and browser frontend (`static/index.html`) |
+| `web/` | Web app: FastAPI backend (`app.py`) and browser frontend (`static/index.html`); `pages/` builds the GitHub Pages version |
 | `visualizer.py` | Pygame GUI |
 | `tools/` | FlipSight connector and AlphaFlip engine |
 | `az_final.pt` | Tracked trained weights (iteration 150) |
@@ -42,7 +42,17 @@ Choose the bot, its strength, and whether you go first (black) or second (white)
 | Minimax (positional) | Search depth | 4 | 7 |
 | Minimax (disc count) | Search depth | 4 | 7 |
 
-Bots and limits are defined in `BOTS` in `web/app.py`. The server keeps no game state: the browser sends the board with each request. API docs are at `/docs`.
+Bots and limits are defined in `BOTS` in `web/shared.py`. The server keeps no game state: the browser sends the board with each request. API docs are at `/docs`.
+
+### GitHub Pages
+
+The same page also runs without a server: Pyodide runs the Python code in a web worker, and ONNX Runtime Web runs the network, exported from `az_final.pt`. `.github/workflows/pages.yml` builds and deploys it on every push to `main` (needs Settings > Pages > Source: GitHub Actions). To try it locally:
+
+```bash
+pip install onnx onnxscript
+python web/pages/build.py
+python -m http.server -d _site    # then open http://127.0.0.1:8000
+```
 
 ### Pygame
 
