@@ -1,6 +1,6 @@
 # Othello
 
-Othello with minimax, MCTS, and **AlphaFlip**, an AlphaZero-style bot (residual network + PUCT) trained by self-play. Includes a pygame board, a bot arena, and a FlipSight online-match connector.
+Othello with minimax, MCTS, and **AlphaFlip**, an AlphaZero-style bot (residual network + PUCT) trained by self-play. Includes a web app, a pygame board, a bot arena, and a FlipSight online-match connector.
 
 | Path | Contents |
 | --- | --- |
@@ -8,6 +8,7 @@ Othello with minimax, MCTS, and **AlphaFlip**, an AlphaZero-style bot (residual 
 | `bots/` | `minimax.py`, `mcts.py`, `alphaflip.py` (network, PUCT, `az_bot`) |
 | `train.py` | Self-play training |
 | `arena.py` | Tournaments, checkpoint comparisons, learning curves |
+| `web/` | Web app: FastAPI backend (`app.py`) and browser frontend (`static/index.html`) |
 | `visualizer.py` | Pygame GUI |
 | `tools/` | FlipSight connector and AlphaFlip engine |
 | `az_final.pt` | Tracked trained weights (iteration 150) |
@@ -25,6 +26,25 @@ pip install -r requirements.txt    # Python 3.9+; run everything from the projec
 **Board:** `game.board[row][col]` holds `BLACK = 1`, `WHITE = -1` or `EMPTY = 0`. Row 0 is rank 1 and column 0 is file a. Games start from the standard position: d4 and e5 black, e4 and d5 white.
 
 ## Play
+
+### Web
+
+```bash
+python -m uvicorn web.app:app    # then open http://127.0.0.1:8000
+```
+
+Choose the bot, its strength, and whether you go first (black) or second (white). Changing the bot or strength applies from its next move; changing the order starts a new game.
+
+| Bot | Strength setting | Default | Max |
+| --- | --- | --- | --- |
+| AlphaFlip (default model) | Simulations | 400 | 2000 |
+| MCTS | Iterations | 1000 | 10000 |
+| Minimax (positional) | Search depth | 4 | 7 |
+| Minimax (disc count) | Search depth | 4 | 7 |
+
+Bots and limits are defined in `BOTS` in `web/app.py`. The server keeps no game state: the browser sends the board with each request. API docs are at `/docs`.
+
+### Pygame
 
 ```bash
 python visualizer.py    # vs AlphaFlip, 400 sims; click to move, q to quit

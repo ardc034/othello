@@ -2,4 +2,5 @@ matplotlib
 numpy
 torch
 pygame-ce  # or pygame; both provide `import pygame`
-flask
+fastapi
+uvicorn

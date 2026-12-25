@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8">
+        <title>Othelloooooo</title>
+        <style>
+            body { font-family: system-ui; display: grid; justify-items: center; gap: 12px; }
+            #options { display: flex; flex-wrap: wrap; justify-content: center; gap: 16px; }
+            #strength { width: 80px; }
+            #board { display: grid; grid-template-columns: repeat(8, 60px); gap: 2px; background: #063; padding: 2px; }
+            #board button { width: 60px; height: 60px; padding: 0; border: 0; background: #0a7d4b; display: grid; place-items: center; }
+            .black::after, .white::after { content: ""; width: 48px; height: 48px; border-radius: 50%; background: #111; }
+            .white::after { background: #fff; }
+            .legal { cursor: pointer; }
+            .legal::after { content: ""; width: 14px; height: 14px; border-radius: 50%; background: #0005; }
+            #board .last { background: #2fa36f; }
+        </style>
+    </head>
+
+    <body>
+        <h1>Othello</h1>
+        <div id="options">
+            <label>Bot <select id="bot" autocomplete="off"></select></label>
+            <label><span id="strength-label"></span> <input id="strength" type="number" min="1" step="1" autocomplete="off"></label>
+            <label>You go
+                <select id="order" autocomplete="off">
+                    <option value="1">First (black)</option>
+                    <option value="-1">Second (white)</option>
+                </select>
+            </label>
+        </div>
+        <div id="status"></div>
+        <div id="board"></div>
+        <button id="new">New game</button>
+        <script>
+            const botSelect = document.getElementById("bot");
+            const strengthInput = document.getElementById("strength");
+            const orderSelect = document.getElementById("order");
+            const newButton = document.getElementById("new");
+
+            let human = 1;              // 1 = black (goes first), -1 = white
+            let bots = {}, strength = 0;
+            let state = null, busy = false;
+
+            async function api(path, body) {
+                const res = await fetch(path, body && {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify(body)
+                });
+                if (!res.ok) throw new Error(`${res.status}: ${await res.text()}`);
+                return res.json()
+            }
+
+            function render() {
+                const legal = new Set(state.legal_moves.map(String));
+                const canMove = !busy && state.player === human;
+                const board = document.getElementById("board");
+                board.replaceChildren();
+                state.board.forEach((row, r) => row.forEach((disc, c) => {
+                    const cell = document.createElement("button");
+                    cell.ariaLabel = "abcdefgh"[c] + (r + 1);
+                    if (disc) cell.classList.add(disc === 1 ? "black" : "white");
+                    if (String(state.last_move) === `${r},${c}`) cell.classList.add("last");
+                    cell.disabled = !(canMove && legal.has(`${r},${c}`));
+                    if (!cell.disabled) {
+                        cell.classList.add("legal");
+                        cell.onclick = () => run(() => api("/api/play", { board: state.board, player: state.player, row: r, col: c}));
+                    }
+                    board.append(cell);
+                }));
+                const { black, white } = state.score;
+                const text = state.winner !== null
+                    ? { 1: "Black wins", "-1": "White wins", 0: "Tie" }[state.winner]
+                    : state.player === human ? "Your turn" : "Bot is thinking...";
+                document.getElementById("status").textContent = `${text} | Black ${black}, White ${white}`;
+            }
+
+            function setBusy(value) {
+                busy = value;
+                newButton.disabled = orderSelect.disabled = value;
+            }
+
+            async function run(request) {
+                if (busy) return;
+                setBusy(true);
+                try {
+                    state = await request();
+                    render()
+                    while (state.player === -human) {
+                        state = await api("/api/bot", { board: state.board, player: state.player, bot: botSelect.value, strength });
+                        render();
+                    }
+                } catch (e) {
+                    alert(e.message);
+                } finally {
+                    setBusy(false);
+                    if (state) render();
+                }
+            }
+
+            function newGame() {
+                human = Number(orderSelect.value);
+                return run(() => api("/api/new"));
+            }
+
+            // Show the selected bot's own setting (simulations, iterations or depth) and limits.
+            function selectBot() {
+                const bot = bots[botSelect.value];
+                document.getElementById("strength-label").textContent = `${bot.strength} (1-${bot.max})`;
+                strengthInput.max = bot.max;
+                strengthInput.value = strength = bot.default;
+            }
+
+            // Keep the number whole and within the bot's limits.
+            function setStrength() {
+                const bot = bots[botSelect.value];
+                const n = Math.round(Number(strengthInput.value)) || bot.default;
+                strengthInput.value = strength = Math.min(bot.max, Math.max(1, n));
+            }
+
+            async function start() {
+                bots = await api("/api/bots");
+                for (const [key, bot] of Object.entries(bots)) botSelect.add(new Option(bot.name, key));
+                selectBot();
+                await newGame();
+            }
+
+            botSelect.onchange = selectBot;
+            strengthInput.onchange = setStrength;
+            orderSelect.onchange = newGame;
+            newButton.onclick = newGame;
+            start().catch(e => alert(e.message));
+
+        </script>
+    </body>
+</html>
