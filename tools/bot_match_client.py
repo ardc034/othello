@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """FlipSight bot-match connector. Python 3.9+, standard library only, Windows/macOS/Linux.
 
-Credentials stay in FS_BOT_TOKEN. Engine modes:
-  --engine CMD   a long-running JSON-lines engine, one process per game: read a request line,
-                 write one {"move": index} line, repeat (do not wait for end of input)
-  --nboard CMD   a long-running engine that speaks the NBoard protocol (one engine per leg)
+Credentials stay in FS_BOT_TOKEN. One engine process plays both games of a match (v1.7.0). Engine modes:
+  --engine CMD   a long-running JSON-lines engine: read a request line, write one {"move": index} line, repeat until
+                 the end of input. "match_id" and "leg" of the request tell the games apart. With "id": N (of the
+                 request) and "protocol": 2 in its answers it gets both requests at the same time
+  --nboard CMD   a long-running engine that speaks the NBoard protocol
   --edax PATH    Edax 4.6 executable over xboard: Edax runs its own game clock (the connector sends both
-                 clocks before every search) and keeps its game and hash table through the leg
+                 clocks before every search)
                  --edax-protocol nboard keeps the older NBoard connection (per-turn time set by the connector)
                  --edax-clock-reserve-ms MS keeps MS back from the clock sent to Edax (default 750, v1.6.1)
   --egaroucid PATH  Egaroucid for Console 7.8.2; native setboard/settime/go commands
@@ -68,14 +69,33 @@ back from the "time" sent to Edax over xboard. Edax still decides every move's t
 on the clock it is told, and below 10s it keeps no margin of its own, while each move also spends time on the network
 and in the connector. A larger reserve (for example 3000) leaves that time free near the end of a game. The
 connector's own last-moment deadline (the clock less 750 ms) and --max-think-seconds are unchanged.
+v1.7.0: one engine process plays both games of a match against a bot, in every engine mode, and stays for the next match
+(--engine-reuse-idle-s S, default 300 s; 0 stops it after every match). --engine-per-game brings back one process per
+game, started and stopped as in v1.6.1. The two games of a match together may use at most 8 threads. --threads-total N
+(1..8) sets the threads of the one engine; without it they are --engine-threads, or twice that for --edax and --egaroucid
+with --engine-ponder on: the one engine goes from one game to the other, so it does not think in the opponent's time.
+Every start command so far runs with the same number of threads for the two games together, or fewer. In every mode the
+connector reports to the site how many threads the two games use together (environment "threads_total"). It does not
+start when --edax, --egaroucid, --nboard or --engine would use more than 8 (with --engine-per-game and --engine it warns).
+--edax, --egaroucid, --nboard and --engine programs get one search at a time. The site lets a bot move in one of the two
+games at a time; should both wait for it, the second one is asked after the first answer. Games against people run an engine of their
+own, for --edax and --egaroucid with --engine-threads and --engine-ponder as before.
+An --engine program can announce protocol 2 by adding "protocol": 2 and the "id" of the request to its answers. It then
+gets both games at the same time, may answer in any order, and gets two more lines: {"type": "cancel", "id": N} (stop
+that search and still answer it with one line, the best move so far; that answer is dropped) and {"type": "end",
+"match_id": M, "leg": L} (that game is over). When its input is closed it has 2 seconds to exit. A search that runs out of
+time is cancelled with that line. An engine that answers it goes on; one that sends nothing at all, not even through half
+of a later request, is taken as stuck and started again. Without protocol 2 a cancelled search ends the process, as before.
 """
 import argparse
 import email.utils
+import functools
 import glob
 import gzip
 import concurrent.futures
 import http.client
 import io
+import itertools
 import json
 import math
 import os
@@ -96,7 +116,7 @@ import urllib.parse
 import urllib.request
 import zlib
 
-VERSION = '1.6.1'
+VERSION = '1.7.0'
 WINDOWS = os.name == 'nt'
 DIRECTIONS = ((-1, -1), (-1, 0), (-1, 1), (0, -1), (0, 1), (1, -1), (1, 0), (1, 1))
 # Temporary errors during a game: the first FAST_RETRIES tries wait 0.2-0.5s, later ones back off 2, 4, ... 30s.
@@ -1131,6 +1151,35 @@ def start_process(command, env):
     return subprocess.Popen(command, **kwargs)
 
 
+def windows_job(process):
+    """v1.7.0, Windows only: put a just started engine into a job object. What it starts later belongs to the job too, so
+    programs it leaves behind can be stopped after it has exited (taskkill /T finds them only while it runs). Returns
+    a function that stops everything still in the job, or None. Closing the connector does not stop the job."""
+    if not WINDOWS:
+        return None
+    try:
+        import ctypes
+        kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+        handle, flag = ctypes.c_void_p, ctypes.c_int
+        for name, result, arguments in (('CreateJobObjectW', handle, (handle, ctypes.c_wchar_p)),
+                                        ('AssignProcessToJobObject', flag, (handle, handle)),
+                                        ('TerminateJobObject', flag, (handle, ctypes.c_uint)), ('CloseHandle', flag, (handle,))):
+            function = getattr(kernel, name)
+            function.restype, function.argtypes = result, arguments
+        job = kernel.CreateJobObjectW(None, None)
+        if not job:
+            return None
+        if not kernel.AssignProcessToJobObject(job, int(process._handle)):
+            kernel.CloseHandle(job)
+            return None
+    except (ImportError, AttributeError, OSError, TypeError, ValueError):
+        return None
+    def end():
+        kernel.TerminateJobObject(job, 1)
+        kernel.CloseHandle(job)
+    return end
+
+
 def kill_tree(process):
     """Stop the engine and anything it started (search helpers hold CPU slots)."""
     if process.poll() is None:
@@ -1155,6 +1204,9 @@ def kill_tree(process):
                 process.wait(timeout=1)
             except subprocess.TimeoutExpired:
                 pass
+    end_job, process.end_job = getattr(process, 'end_job', None), None
+    if end_job is not None:
+        end_job()
     for stream in (process.stdin, process.stdout):
         try:
             if stream:
@@ -1178,11 +1230,44 @@ def engine_env():
     return {k: v for k, v in os.environ.items() if k != 'FS_BOT_TOKEN'}
 
 
+def json_engine_result(answer, request, report_environment=None):
+    """Check one parsed answer of a JSON engine: the move, or (move, eval). Raises ValueError for an unusable move."""
+    move = answer.get('move') if isinstance(answer, dict) else None
+    if isinstance(move, str):
+        move = square_index(move, request.get('board_size', 8))
+    if type(move) is not int or not -1 <= move < request.get('board_size', 8)**2:
+        raise ValueError('engine move must be an index or coordinate within the board')
+    if report_environment:
+        report_environment(answer.get('environment'))
+    # Only bounded numeric diagnostics, never arbitrary engine text or credentials.
+    timing = {key: answer[key] for key in ('used_ms', 'soft_ms', 'normal_ms', 'hard_ms', 'over_ms', 'stop_reason')
+              if type(answer.get(key)) is int}
+    if timing:
+        timing.update({key: request[key] for key in ('match_id', 'leg', 'revision', 'remaining_ms')
+                       if type(request.get(key)) is int})
+        print('Engine time: ' + json.dumps(timing), file=sys.stderr, flush=True)
+    # v1.5.3: optional "eval" (discs, the mover's side) goes with agent_move; anything else is ignored.
+    evaluation = engine_eval(answer.get('eval'))
+    return move if evaluation is None else (move, evaluation)
+
+
+def answer_id(answer):
+    """v1.7.0: the request number in an engine's answer, or None. 12.0 counts as 12: some JSON libraries write every
+    number that way."""
+    number = answer.get('id') if isinstance(answer, dict) else None
+    if type(number) is float and number.is_integer():
+        return int(number)
+    return number if type(number) is int else None
+
+
 class PersistentJsonEngine:
-    """--engine JSON-lines protocol. Each game (room/leg) owns its process and search memory."""
-    def __init__(self, command, report_environment=None):
+    """--engine JSON-lines protocol, one request at a time. With --engine-per-game each game (room/leg) has its own, as in
+    v1.6.1. Without it (v1.7.0) JsonMatchEngine gives both games of a match to one, until the engine announces protocol 2."""
+    def __init__(self, command, report_environment=None, answered=None, job=False):
         self.command = command
         self.report_environment = report_environment
+        self.answered = answered   # v1.7.0: called with (engine, request, answer) after every usable answer
+        self.job = job             # v1.7.0: it may still announce protocol 2 (see windows_job)
         self.process = None
         self.lines = None
         self.lock = threading.Lock()
@@ -1192,6 +1277,12 @@ class PersistentJsonEngine:
             kill_tree(self.process)
             self.process = None
             self.lines = None
+
+    def release(self):
+        """v1.7.0: hand the running process and its line queue over to a TwoBoardEngine."""
+        process, lines = self.process, self.lines
+        self.process = self.lines = None
+        return process, lines
 
     def move(self, request, deadline, cancel):
         # A superseded search must finish cleanup before this leg starts again.
@@ -1206,6 +1297,7 @@ class PersistentJsonEngine:
                 if self.process is None or self.process.poll() is not None:
                     self.stop()
                     self.process = start_process(self.command, engine_env())
+                    self.process.end_job = windows_job(self.process) if self.job else None
                     self.lines = queue.Queue()
                     threading.Thread(target=line_reader, args=(self.process, self.lines), daemon=True).start()
                 # Keys starting with "_" are the connector's own (for the Edax adapter), not part of the JSON protocol.
@@ -1232,28 +1324,471 @@ class PersistentJsonEngine:
                 if raw is None or len(raw) > 65536:
                     raise RuntimeError('engine ended or response too large')
                 answer = json.loads(raw)
-                move = answer.get('move') if isinstance(answer, dict) else None
-                if isinstance(move, str):
-                    move = square_index(move, request.get('board_size', 8))
-                if type(move) is not int or not -1 <= move < request.get('board_size', 8)**2:
-                    raise ValueError('engine move must be an index or coordinate within the board')
-                if self.report_environment:
-                    self.report_environment(answer.get('environment'))
-                # Only bounded numeric diagnostics, never arbitrary engine text or credentials.
-                timing = {key: answer[key] for key in ('used_ms', 'soft_ms', 'normal_ms', 'hard_ms', 'over_ms', 'stop_reason')
-                          if type(answer.get(key)) is int}
-                if timing:
-                    timing.update({key: request[key] for key in ('match_id', 'leg', 'revision', 'remaining_ms')
-                                   if type(request.get(key)) is int})
-                    print('Engine time: ' + json.dumps(timing), file=sys.stderr, flush=True)
-                # v1.5.3: optional "eval" (discs, the mover's side) goes with agent_move; anything else is ignored.
-                evaluation = engine_eval(answer.get('eval'))
-                return move if evaluation is None else (move, evaluation)
+                result = json_engine_result(answer, request, self.report_environment)
+                if self.answered:
+                    self.answered(self, request, answer)
+                return result
         except BaseException:
             self.stop()
             raise
         finally:
             self.lock.release()
+
+
+# v1.7.0: one engine process plays both games of a match. The two games together may use at most MATCH_THREADS_MAX
+# threads, which is then what that one engine may use.
+MATCH_THREADS_MAX = 8
+ENGINE_IDLE_SEC = 300.0   # --engine-reuse-idle-s: how long the engine of a finished match waits for the next one
+ENGINE_EXIT_SEC = 2.0   # after a match the engine's input is closed; it has this long to exit on its own
+ENGINE_CANCEL_SEC = .5    # an engine silent for less than this after a "cancel" line is never taken as stuck
+
+
+class EnginePipe:
+    """The running program of a TwoBoardEngine and the requests it has not answered yet. A thread of its own writes the
+    lines, so an engine that does not read its input never holds up the caller (the main loop also sends "end" lines)."""
+
+    def __init__(self, process, lines):
+        self.process, self.lines = process, lines
+        self.outbox = queue.SimpleQueue()
+        self.lock = threading.Lock()
+        self.open = {}            # request id -> (leg, queue that gets the answer, or None when the program ended)
+        self.cancelled = set()    # request ids given up whose last answer has not come yet
+        self.ended = False        # no more answers come from it: its output ended or it was given up
+        self.overran_at = None    # a request ran out of time and no answer line has come since
+        self.noted = False        # an answer without a usable id was logged
+        self.stopping = threading.Lock()
+        self.stopped = False
+        threading.Thread(target=self._write, daemon=True).start()
+        threading.Thread(target=self._read, daemon=True).start()
+
+    def send(self, message):
+        self.outbox.put((json.dumps(message) + '\n').encode())
+
+    def _write(self):
+        try:
+            while True:
+                data = self.outbox.get()
+                if data is None:
+                    self.process.stdin.close()
+                    return
+                self.process.stdin.write(data)
+                self.process.stdin.flush()
+        except (OSError, ValueError):
+            pass   # it is exiting; the end of its output tells the rest
+
+    def _read(self):
+        """Thread: hand every answer line to the request with its id. Late answers to cancelled requests are dropped."""
+        for raw in iter(self.lines.get, None):
+            answer = None
+            if len(raw) <= 65536:
+                try:
+                    answer = json.loads(raw)
+                except (ValueError, RecursionError):
+                    pass
+            number = answer_id(answer)
+            if number is None:
+                if not self.noted:
+                    self.noted = True
+                    log('Engine line ignored: with protocol 2 every answer needs the "id" of its request.')
+                continue
+            with self.lock:
+                self.overran_at = None   # it is alive
+                self.cancelled.discard(number)
+                entry = self.open.pop(number, None)
+            if entry is not None:
+                entry[1].put(answer)
+        self.give_up()
+
+    def ask(self, message, leg):
+        """Send one request. Returns the queue its answer comes to."""
+        answers = queue.SimpleQueue()
+        with self.lock:
+            if self.ended:
+                answers.put(None)
+            else:
+                self.open[message['id']] = (leg, answers)
+                self.send(message)
+        return answers
+
+    def cancel(self, number=None, leg=None):
+        """Give up one request, or every open request of a board."""
+        with self.lock:
+            for n in [n for n, entry in self.open.items() if n == number or entry[0] == leg]:
+                del self.open[n]
+                self.cancelled.add(n)
+                self.send({'type': 'cancel', 'id': n})
+
+    def give_up(self):
+        """No more answers are expected from it: every open request gets None."""
+        with self.lock:
+            self.ended = True
+            for _, answers in self.open.values():
+                answers.put(None)
+            self.open.clear()
+
+    def close(self):
+        """End of the match: close its input after the lines already queued, give it ENGINE_EXIT_SEC, then stop it."""
+        self._stop(ENGINE_EXIT_SEC)
+
+    def kill(self):
+        self._stop(0)
+
+    def _stop(self, seconds):
+        """Stop the program and what it started, only once: after that its process number may belong to another program."""
+        with self.stopping:
+            if self.stopped:
+                return
+            self.stopped = True
+        if seconds:
+            self.outbox.put(None)
+            try:
+                self.process.wait(timeout=seconds)
+            except subprocess.TimeoutExpired:
+                pass
+        if not WINDOWS and self.process.poll() is not None:
+            # It exited on its own: stop helpers it may have left behind (they share its process group; on Windows its job).
+            try:
+                os.killpg(self.process.pid, signal.SIGTERM)
+            except OSError:
+                pass
+        kill_tree(self.process)
+        if not seconds:
+            self.outbox.put(None)   # lets the writer thread end
+
+
+class TwoBoardEngine:
+    """--engine protocol 2 (v1.7.0): one process for both boards of a match, with one search memory and one thread
+    allowance. Answers are matched by "id" in any order. A search is given up with a "cancel" line, which the engine
+    answers with one more line for that id, and the process goes on, so the other board keeps its search and its memory.
+    The process is stopped only as a last resort: a request ran out of time, nothing came from the engine since (not even
+    that line), and half of the time of a later request has gone as well. Then it is started again and the open requests
+    are sent once more."""
+
+    def __init__(self, engines, process=None, lines=None, request=None):
+        self.engines = engines
+        self.lock = threading.Lock()
+        self.boards = set()   # (match id, leg) seen and not ended yet
+        self.pipe = None
+        self.stopped = False
+        if process is not None:   # the process that announced protocol 2 with its first answer goes on here
+            self.boards.add((request['match_id'], request['leg']))
+            self.pipe = EnginePipe(process, lines)
+
+    def ask(self, request, asked, deadline, cancel):
+        """Send one request, starting the process when needed. Returns its pipe and the queue its answer comes to."""
+        with self.lock:
+            if cancel.is_set() or time.monotonic() >= deadline:
+                raise TimeoutError('search cancelled before launch')
+            if self.stopped:
+                raise RuntimeError('match ended')
+            old = self.pipe
+            if old is not None:
+                old.cancel(leg=request['leg'])   # a superseded search of this board, if its thread has not done it yet
+            else:
+                self.pipe = self.engines.take_idle(EnginePipe)
+            if self.pipe is None or self.pipe.ended or self.pipe.process.poll() is not None:
+                if self.pipe is not None:
+                    self.engines.close_later(self.pipe.kill)
+                process, lines = start_process(self.engines.command, engine_env()), queue.Queue()
+                process.end_job = windows_job(process)
+                threading.Thread(target=line_reader, args=(process, lines), daemon=True).start()
+                self.pipe = EnginePipe(process, lines)
+            self.boards.add((request['match_id'], request['leg']))
+            message = {k: v for k, v in request.items() if not k.startswith('_')}
+            now = time.monotonic()
+            message['remaining_ms'] = max(0, request['remaining_ms'] - int((now - asked) * 1000))
+            message['budget_ms'] = max(0, int((deadline - now) * 1000))
+            return self.pipe, self.pipe.ask(message, request['leg'])
+
+    def move(self, request, deadline, cancel):
+        asked = sent = time.monotonic()
+        retried = False
+        pipe, answers = self.ask(request, asked, deadline, cancel)
+        while True:
+            now, silent = time.monotonic(), pipe.overran_at
+            if cancel.is_set():
+                pipe.cancel(request['id'])
+                raise RuntimeError('search superseded')
+            if now >= deadline:
+                if silent is None:
+                    pipe.overran_at = now
+                if silent is None or now < silent + ENGINE_CANCEL_SEC:
+                    pipe.cancel(request['id'])
+                else:   # the second time without a line in between
+                    pipe.give_up()
+                    self.engines.close_later(pipe.kill)
+                raise TimeoutError('engine response timeout')
+            if (silent is not None and not pipe.ended
+                    and now >= max((max(sent, silent) + deadline) / 2, silent + ENGINE_CANCEL_SEC)):
+                log('Engine sent nothing since a search that ran out of time, not even an answer to its "cancel" line '
+                    '(match %s); starting it again.' % request['match_id'])
+                pipe.give_up()   # every open request gets None below and is sent to a new process
+                self.engines.close_later(pipe.kill)
+            try:
+                answer = answers.get(timeout=min(deadline - now, .1))
+            except queue.Empty:
+                continue
+            if answer is None:
+                # It exited (or was given up) without answering: start it again and send the same request once more.
+                if retried or time.monotonic() >= deadline - .2:
+                    raise RuntimeError('engine ended')
+                retried, sent = True, time.monotonic()
+                pipe, answers = self.ask(request, asked, deadline, cancel)
+                continue
+            return json_engine_result(answer, request, self.engines.report_environment)
+
+    def end_board(self, leg):
+        with self.lock:
+            for board in [b for b in self.boards if b[1] == leg]:
+                self.boards.discard(board)
+                if self.pipe is not None and not self.pipe.ended:
+                    self.pipe.cancel(leg=leg)
+                    self.pipe.send({'type': 'end', 'match_id': board[0], 'leg': leg})
+
+    def stop(self, keep=False):
+        """The match is over (or the connector stops): "end" lines, then the input is closed, unless the process is kept
+        for the next match (keep, see JsonEngines.keep_idle). Does not wait."""
+        with self.lock:
+            if self.stopped:
+                return
+            self.stopped = True
+        for _, leg in sorted(self.boards):
+            self.end_board(leg)
+        pipe = self.pipe
+        if pipe is not None and not (keep and self.engines.keep_idle(pipe)):
+            self.engines.close_later(pipe.close)
+
+
+class MatchEngines:
+    """The engine processes of all matches in one mode (v1.7.0): one process plays both games of a match and stays for the
+    next match, up to reuse_max of them, each at most reuse_idle_s seconds (--engine-reuse-idle-s)."""
+
+    def __init__(self, create, reuse_idle_s=0, reuse_max=2):
+        self.create = create   # makes an engine whose move() starts its process when needed
+        self.reuse_idle_s, self.reuse_max = reuse_idle_s, reuse_max
+        self.idle = []   # (since when, engine or EnginePipe) of finished games, kept for the next one
+        self.lock = threading.Lock()
+        self.matches = {}
+        self.closing = []
+
+    def new_match(self, key):
+        return MatchEngine(self, key)
+
+    def match(self, key):
+        """The engine of a match (both of its games share it) or, with --engine, of one game against a person."""
+        with self.lock:
+            if key not in self.matches:
+                self.matches[key] = self.new_match(key)
+            return self.matches[key]
+
+    def forget(self, engine):
+        with self.lock:
+            if self.matches.get(engine.key) is engine:
+                del self.matches[engine.key]
+
+    def keep_idle(self, engine):
+        """--engine-reuse-idle-s: put the process of a finished game aside for the next one (its input stays open).
+        False when it has to be stopped instead."""
+        if self.reuse_idle_s <= 0 or not self.usable(engine):
+            return False
+        with self.lock:
+            self.idle.append((time.monotonic(), engine))
+        return True
+
+    def take_idle(self, kind=None):
+        """The process of the game that finished last, or None. One that ended meanwhile, or that still owes the answer
+        to a "cancel" line, is stopped. kind: EnginePipe for protocol 2; anything else is not used for it."""
+        while True:
+            with self.lock:
+                if not self.idle:
+                    return None
+                engine = self.idle.pop()[1]
+            if (type(engine) is EnginePipe) == (kind is EnginePipe) and self.usable(engine) and not getattr(engine, 'cancelled', None):
+                return engine
+            self.drop(engine)
+
+    @staticmethod
+    def usable(engine):
+        """Its process runs and is not in a search (one that was given up is about to be stopped)."""
+        process = engine.process
+        if process is None or process.poll() is not None:
+            return False
+        return not engine.ended if type(engine) is EnginePipe else not engine.lock.locked()
+
+    def drop(self, engine):
+        self.close_later(engine.close if type(engine) is EnginePipe else engine.stop)
+
+    def drop_idle(self, everything=False):
+        """Stop kept processes that waited too long or are too many (the oldest first); all of them at exit."""
+        now = time.monotonic()
+        with self.lock:
+            keep = [] if everything else [entry for entry in self.idle if now - entry[0] <= self.reuse_idle_s]
+            keep = keep[max(0, len(keep) - self.reuse_max):]
+            dropped = [entry[1] for entry in self.idle if entry not in keep]
+            self.idle = keep
+        for engine in dropped:
+            self.drop(engine)
+
+    def close_later(self, work):
+        """Stop a process without holding up the caller."""
+        thread = threading.Thread(target=work, daemon=True)
+        thread.start()
+        with self.lock:
+            self.closing = [t for t in self.closing if t.is_alive()] + [thread]
+
+    def wait_closed(self, seconds=10.0):
+        """Connector exit: wait until the processes being stopped are gone."""
+        until = time.monotonic() + seconds
+        with self.lock:
+            closing = list(self.closing)
+        for thread in closing:
+            thread.join(max(0, until - time.monotonic()))
+
+
+class MatchEngine:
+    """The engine of one match (v1.7.0): one process plays both games, one search at a time. The server keeps the two games
+    on the same move number, so only one of them waits for this bot. Should both do, the second one is asked after the
+    answer to the first, with its clock worked out again at that moment."""
+
+    def __init__(self, engines, key):
+        self.engines, self.key = engines, key
+        self.changed = threading.Condition()
+        self.engine = None     # NBoardEngine and its kinds, or PersistentJsonEngine
+        self.shared = None     # TwoBoardEngine (--engine that announced protocol 2): it takes both games at the same time
+        self.busy = False      # self.engine is answering
+        self.stopped = False
+
+    def choose(self):
+        """The engine for the next request (called with self.changed held, never while self.engine is answering)."""
+        if self.engine is None:
+            self.engine = self.engines.take_idle() or self.engines.create()
+        return self.engine
+
+    def move(self, request, deadline, cancel):
+        began = time.monotonic()
+        with self.changed:
+            while self.busy and self.shared is None:
+                left = deadline - time.monotonic()
+                if cancel.is_set() or left <= 0:
+                    raise TimeoutError('search cancelled while the engine was busy with the other game of the match')
+                self.changed.wait(min(left, .1))
+            if self.stopped:
+                raise RuntimeError('match ended')
+            engine = self.choose()
+            alone = engine is self.engine
+            if alone:
+                self.busy = True
+        def current():   # the request with the clock of this moment
+            now = time.monotonic()
+            return dict(request, remaining_ms=max(0, request['remaining_ms'] - int((now - began) * 1000)),
+                        budget_ms=max(0, int((deadline - now) * 1000)))
+        try:
+            try:
+                return engine.move(current(), deadline, cancel)
+            except (EngineExited, OSError) as error:
+                if isinstance(error, (FileNotFoundError, PermissionError)) or cancel.is_set() or time.monotonic() >= deadline - .2:
+                    raise
+                log('The engine ended during a search (match %s leg %s); starting it again.' % (request['match_id'], request['leg']))
+                return engine.move(current(), deadline, cancel)
+        finally:
+            if alone:
+                with self.changed:
+                    self.busy = False
+                    self.changed.notify_all()
+
+    def stop(self, keep=False):
+        """The match is over (or the connector stops). keep: its process may play the next match. Does not wait."""
+        with self.changed:
+            if self.stopped:   # both games of a match retire this object
+                return
+            self.stopped = True
+            engine, self.engine = self.engine, None
+            shared = self.shared
+        self.engines.forget(self)
+        if engine is not None and not (keep and self.engines.keep_idle(engine)):
+            self.engines.close_later(engine.stop)
+        if shared is not None:
+            shared.stop(keep)
+
+
+class JsonMatchEngine(MatchEngine):
+    """--engine for one match (v1.7.0). An engine that writes "protocol": 2 and the "id" of the request in its answers takes
+    both games at the same time (TwoBoardEngine), and the process that announced it goes on with its memory. Until its
+    first answer, and with an engine that does not announce it, one request is sent at a time."""
+
+    def choose(self):
+        if self.shared is None and self.engine is None and self.engines.two_boards:
+            self.shared = TwoBoardEngine(self.engines)
+        if self.shared is not None:
+            return self.shared
+        engine = super().choose()
+        engine.answered = self.answered
+        return engine
+
+    def move(self, request, deadline, cancel):
+        threads = self.engines.threads_total if request['match_id'] > 0 else self.engines.game_threads
+        return super().move(dict(request, id=next(self.engines.ids), threads_total=threads, engine_threads=threads), deadline, cancel)
+
+    def answered(self, engine, request, answer):
+        """Every answer of a process that gets one request at a time. When it announces protocol 2, the same process goes
+        on with both games at once."""
+        if not self.engines.learn(request, answer):
+            return
+        with self.changed:
+            process, lines = engine.release()
+            if self.engine is engine:
+                self.engine = None
+            if process is None:
+                return
+            if self.shared is None and not self.stopped:
+                self.shared = TwoBoardEngine(self.engines, process, lines, request)
+            else:   # the match is over
+                self.engines.close_later(functools.partial(kill_tree, process))
+
+    def end_board(self, leg):
+        with self.changed:
+            shared = self.shared
+        if shared is not None:
+            shared.end_board(leg)
+
+
+class JsonEngines(MatchEngines):
+    """--engine (v1.7.0): also the request numbers, the threads the engine may use and whether it takes both games of a
+    match at the same time (two_boards: None until its first answer)."""
+
+    def __init__(self, command, report_environment=None, threads_total=MATCH_THREADS_MAX, game_threads=None,
+                 reuse_idle_s=0, reuse_max=2):
+        super().__init__(lambda: PersistentJsonEngine(command, report_environment, job=True), reuse_idle_s, reuse_max)
+        self.command, self.report_environment = command, report_environment
+        self.threads_total = threads_total                  # in a match: both games together
+        self.game_threads = game_threads or threads_total   # in a game against a person
+        self.two_boards = None
+        self.ids = itertools.count(1)
+        self.noted = False
+
+    def new_match(self, key):
+        return JsonMatchEngine(self, key)
+
+    def learn(self, request, answer):
+        """True when this answer announces protocol 2. The first answer of the run settles it for new matches."""
+        announced = answer.get('protocol') == 2
+        with self.lock:
+            if announced and answer_id(answer) != request['id']:
+                announced = False
+                if not self.noted:
+                    self.noted = True
+                    log('Engine sent "protocol": 2 without the "id" of the request; it gets one request at a time.')
+            before = self.two_boards
+            if announced:
+                self.two_boards = True
+            elif before is None:
+                self.two_boards = False
+        if announced and not before:
+            log('Engine announced protocol 2: one engine process plays both games of a match and gets both requests at once.')
+        elif not announced and before is None:
+            log('Engine did not announce protocol 2: one engine process plays both games of a match, one request at a time. '
+                'An engine that cannot tell the games apart by match_id and leg needs --engine-per-game.')
+        return announced
 
 
 def engine_eval(value, limit=100):
@@ -1300,6 +1835,10 @@ def ggf_position(board, color):
     return '(;GM[Othello]PC[FlipSight]PB[]PW[]RE[?]TI[0:00]TY[8]BO[8 %s %s];)' % (cells, '*' if color == 1 else 'O')
 
 
+class EngineExited(RuntimeError):
+    """The engine process ended on its own during a search."""
+
+
 class NBoardEngine:
     """One long-running NBoard engine. Thinking is stopped by restarting the process."""
 
@@ -1332,7 +1871,7 @@ class NBoardEngine:
             except queue.Empty:
                 continue
             if raw is None:
-                raise RuntimeError('engine exited')
+                raise EngineExited('engine exited')
             result = accept(raw.decode('utf-8', 'replace').strip())
             if result is not None:
                 return result
@@ -1510,7 +2049,7 @@ EDAX_CLOCK_RESERVE_MS = 750
 
 
 class EdaxEngine(NBoardEngine):
-    """Edax 4.6 over xboard, one process per leg (v1.4.8). Edax runs its own clock: before every search the connector
+    """Edax 4.6 over xboard (v1.4.8). Edax runs its own clock: before every search the connector
     sends "time" (this bot's site clock less the clock reserve, EDAX_CLOCK_RESERVE_MS unless --edax-clock-reserve-ms
     sets it) and "otim" (the opponent's), in centiseconds.
 
@@ -1518,6 +2057,9 @@ class EdaxEngine(NBoardEngine):
     move is sent as "usermove" (a pass as @@@@) and Edax answers by itself, keeping its game, hash table and, with
     ponder on, its search in the opponent's time. Several plies at once (for example around a pass) go in force mode
     and end with go; a position that does not follow from Edax's game by the server history is set again with setboard.
+
+    One Edax can also play both games of a match (v1.7.0, MatchEngine): a request of another game than the last one always
+    sets the board again, and a new match starts with new and level like a fresh process.
 
     Clock slots: "time" fills Edax's own slot (edax_turn), or after "force" the slot it had before (last_edax_turn).
     "new" leaves edax_turn on Edax's internal first colour and setboard always gives Edax that colour (edax_xboard_fen),
@@ -1532,6 +2074,7 @@ class EdaxEngine(NBoardEngine):
         self.ponder = ponder
         self.clock_reserve_ms = clock_reserve_ms
         self.known = None   # (board, colour to move, history entries) of Edax's own game; None: set the board
+        self.game = None    # (match, round, room, leg) of the last request
 
     def stop(self):
         super().stop()
@@ -1546,10 +2089,12 @@ class EdaxEngine(NBoardEngine):
         self.lines = queue.Queue()
         self.known = None
         threading.Thread(target=line_reader, args=(self.process, self.lines), daemon=True).start()
+        self._send('xboard', 'protover 2', *self._new_match(request))
+
+    def _new_match(self, request):
         # Without "level" Edax keeps its fixed-depth default; level 0 M:SS 0 is time per game (the site has no increment).
         seconds = max(1, -(-(request.get('_time_limit_ms') or request['remaining_ms']) // 1000))
-        self._send('xboard', 'protover 2', 'new', 'level 0 %d:%02d 0' % divmod(seconds, 60),
-                   *(['sd %d' % self.depth] if self.depth else []))
+        return ['new', 'level 0 %d:%02d 0' % divmod(seconds, 60)] + (['sd %d' % self.depth] if self.depth else [])
 
     def _plies(self, request):
         """Moves from Edax's own game to the requested position by the server history, or None to set the board."""
@@ -1583,6 +2128,10 @@ class EdaxEngine(NBoardEngine):
             return -1   # the history replay gives Edax this pass with the next opponent move
         with self.lock:
             started = time.monotonic()
+            game = tuple(request.get(key) for key in ('match_id', 'round_no', 'room_created_at', 'leg'))
+            another_match = self.game is not None and game[:3] != self.game[:3]
+            if game != self.game:
+                self.game, self.known = game, None
             for attempt in (0, 1):
                 try:
                     if cancel.is_set() or time.monotonic() >= deadline:
@@ -1590,6 +2139,9 @@ class EdaxEngine(NBoardEngine):
                     if self.process is None or self.process.poll() is not None:
                         self.stop()
                         self._start(request)
+                    elif another_match:
+                        self._send(*self._new_match(request))
+                    another_match = False
                     # ping/pong also drops any output left from earlier searches or pondering.
                     self.ping += 1
                     tag = 'pong %d' % self.ping
@@ -1642,7 +2194,7 @@ class EdaxEngine(NBoardEngine):
 
 
 class EgaroucidEngine(NBoardEngine):
-    """Native console protocol, one persistent process per leg; no GTP conversion."""
+    """Native console protocol, one persistent process; no GTP conversion. Every search sets the board again."""
 
     def __init__(self, command, level=0):
         super().__init__(command, 0)
@@ -1787,12 +2339,26 @@ def detect_cpu(cpu_name):
     return ' '.join(cpu.split())[:120]
 
 
-def current_turns(payload, my_id):
+def standard_one_minute_match(match):
+    state = match.get('state') or {}
+    game_mode = match.get('game_mode')
+    if game_mode is None:
+        game_mode = state.get('game_mode')
+    time_limit_sec = match.get('time_limit_sec')
+    if time_limit_sec is None:
+        time_limit_sec = state.get('time_limit_sec')
+    return game_mode == 'std' and type(time_limit_sec) is int and time_limit_sec == 60
+
+
+def current_turns(payload, my_id, skipped_matches=None):
     turns = {}
+    active_matches = set()
     now = payload.get('server_now_ms')
     for match in payload.get('matches', []):
         if match.get('status') != 'running':
             continue
+        match_key = (match.get('id'), match.get('round_no'), match.get('room_created_at'))
+        active_matches.add(match_key)
         participant = 0 if str(match.get('bot_a')) == str(my_id) else 1 if str(match.get('bot_b')) == str(my_id) else None
         if participant is None:
             continue
@@ -1800,6 +2366,12 @@ def current_turns(payload, my_id):
         if state.get('version') != 1:
             raise ValueError('unsupported match state version')
         if state.get('status') not in ('running', 'playing', 'active'):
+            continue
+        if not standard_one_minute_match(match):
+            if skipped_matches is None or match_key not in skipped_matches:
+                log('Skipping running match %s: only standard 60-second matches are accepted.' % match.get('id'))
+                if skipped_matches is not None:
+                    skipped_matches.add(match_key)
             continue
         for leg_index, leg in enumerate(state.get('legs', [])[:2]):
             # Participant 0 (bot_a) is black in leg 0 and white in leg 1. Human matches have one leg.
@@ -1832,6 +2404,8 @@ def current_turns(payload, my_id):
                 # For the Edax xboard adapter only (never sent to JSON engines): the opponent's clock and the game time.
                 '_opponent_ms': max(0, int(clocks[2 - color])),
                 '_time_limit_ms': max(0, int(limit)) * 1000 if type(limit) in (int, float) else None}
+    if skipped_matches is not None:
+        skipped_matches.intersection_update(active_matches)
     return turns
 
 
@@ -1842,43 +2416,76 @@ def thinking_budget(remaining_ms, max_think_seconds):
 
 
 def incoming_challenge(payload, my_id, selected=None, use_games_now=True):
-    """Pending pairs already reserve capacity; accept within the configured total load. v1.5.0: with the stream the
-    bot row (games_now) is only as fresh as the last connection, so the load is counted from the known matches."""
+    """Accept only standard 60-second challenges; reject other pending matches addressed to this bot."""
     bot = payload.get('bot') or {}
-    limit = bot.get('max_games', 2)
-    limit = max(1, min(8, limit if type(limit) is int else 2))
+    max_games = bot.get('max_games', 2)
+    max_games = max(1, min(8, max_games if type(max_games) is int else 2))
     load = bot.get('games_now') if use_games_now else None
     if type(load) is not int:
         load = sum(m.get('status') in ('pending', 'running') for m in payload.get('matches', []))
-    if load > limit:
-        return None
     matches = [m for m in payload.get('matches', [])
                if int(m.get('id', 0)) > 0 and str(my_id) in (str(m.get('bot_a')), str(m.get('bot_b')))]
-    for match in matches:
-        if (match.get('status') == 'pending' and str(match.get('bot_b')) == str(my_id)
-                and int(match['id']) > 0
-                and (selected is None or str(match['id']) == str(selected))):
-            return int(match['id'])
+    pending = [m for m in matches
+               if (m.get('status') == 'pending' and str(m.get('bot_b')) == str(my_id)
+                   and int(m['id']) > 0
+                   and (selected is None or str(m['id']) == str(selected)))]
+    for match in pending:
+        if not standard_one_minute_match(match):
+            return 'reject', int(match['id'])
+    if load > max_games:
+        return None
+    if pending:
+        return 'accept', int(pending[0]['id'])
     return None
 
 
 def resolve_engine_threads(args, parser):
+    """Threads of an engine that plays one game: against a person, or every game with --engine-per-game."""
     if args.engine_threads is not None:
         return args.engine_threads
+    if args.threads_total is not None and not args.engine_per_game:
+        return args.threads_total   # v1.7.0: the threads of the one engine
     if args.edax or args.egaroucid:
         return 4 if (os.cpu_count() or 1) > 4 else 1
     # Custom and generic NBoard engines cannot expose their allocation automatically.
     # Never guess a thread count for them or silently report a default.
     if sys.stdin is None or not sys.stdin.isatty():
-        parser.error('--engine-threads is required with --engine/--nboard in non-interactive mode')
+        parser.error('--engine-threads is required with --engine/--nboard in non-interactive mode'
+                     + ('' if args.engine_per_game else ' (or --threads-total)'))
+    highest = 1024 if args.engine_per_game else MATCH_THREADS_MAX
     while True:
         try:
-            value = input('Engine threads per game: ').strip()
+            value = input('Engine threads per game: ' if args.engine_per_game else 'Engine threads (1-%d): ' % highest).strip()
         except (EOFError, KeyboardInterrupt):
             parser.error('thread input cancelled; set --engine-threads to the actual engine thread count')
-        if value.isascii() and value.isdecimal() and len(value) <= 4 and 1 <= int(value) <= 1024:
+        if value.isascii() and value.isdecimal() and len(value) <= 4 and 1 <= int(value) <= highest:
             return int(value)
-        print('Enter a whole number from 1 to 1024 matching the engine setting.', file=sys.stderr)
+        print('Enter a whole number from 1 to %d matching the engine setting.' % highest, file=sys.stderr)
+
+
+def match_engine_threads(args, ponder):
+    """v1.7.0: threads of the one engine that plays both games of a match, so also of the two games together.
+    --threads-total, or else --engine-threads. Edax and Egaroucid that would think in the opponent's time with
+    --engine-per-game get twice --engine-threads instead: as many threads as those two engines use at the same time."""
+    if args.threads_total is not None:
+        return args.threads_total
+    return args.engine_threads * (2 if ponder and (args.edax or args.egaroucid) else 1)
+
+
+def per_game_threads_total(threads, ponder):
+    """--engine-per-game: threads the two games of a match can use at the same time with one engine per game.
+    The site lets a bot move in one of the two games at a time, so both engines work together only while pondering;
+    an engine whose pondering is not known (None) is counted as pondering."""
+    return threads * (1 if ponder is False else 2)
+
+
+def reported_threads_total(environment, match_threads, two_boards):
+    """v1.7.0: "threads_total" for the site, in every engine mode. match_threads: of the one engine that plays both games
+    (None with --engine-per-game); two_boards: it announced protocol 2. A total above 8 is reported as it is, never cut."""
+    if match_threads is None:
+        return per_game_threads_total(environment['engine_threads'], environment.get('ponder'))
+    # A value the engine reported itself counts. "engine_threads" of a protocol 2 engine may be those of one search only.
+    return environment.get('threads_total') or (match_threads if two_boards else environment['engine_threads'])
 
 
 MAX_SEARCHES = 8   # the site's highest max_games
@@ -1891,6 +2498,10 @@ def merge_engine_environment(environment, reported):
     threads = reported.get('engine_threads')
     if type(threads) is int and 1 <= threads <= 1024:
         environment['engine_threads'] = threads
+    # v1.7.0: of an engine that plays both games of a match (reported_threads_total). Above 8 it is passed on as it is.
+    total = reported.get('threads_total')
+    if type(total) is int and 1 <= total <= 1024:
+        environment['threads_total'] = total
     hash_mb = reported.get('hash_mb')
     if type(hash_mb) in (int, float) and math.isfinite(hash_mb) and 0 <= hash_mb <= 1048576:
         environment['hash_mb'] = hash_mb
@@ -1983,21 +2594,25 @@ def main():
     parser.add_argument('--stream-url', help='Event stream URL; default is /flipsight_api/bot-stream on the API host')
     parser.add_argument('--no-stream', action='store_true', help=argparse.SUPPRESS)   # removed in v1.5.0 (no agent_poll)
     engines = parser.add_mutually_exclusive_group(required=True)
-    engines.add_argument('--engine', help='Local command, one process per game: repeatedly read one JSON request line and write one {"move": index} line')
-    engines.add_argument('--nboard', help='Local command of an engine that speaks the NBoard protocol (kept running)')
-    engines.add_argument('--edax', metavar='PATH', help='Edax 4.6 executable over xboard: Edax runs its own game clock and keeps its game and hash table through the leg (standard 8x8 only)')
+    engines.add_argument('--engine', help='Local command: repeatedly read one JSON request line and write one {"move": index} line. One process plays both games of a match: match_id and leg tell them apart. An engine that adds "id": N (of the request) and "protocol": 2 to its answers gets both requests at the same time')
+    engines.add_argument('--nboard', help='Local command of an engine that speaks the NBoard protocol (kept running; every search sets the board again)')
+    engines.add_argument('--edax', metavar='PATH', help='Edax 4.6 executable over xboard: Edax runs its own game clock (standard 8x8 only)')
     engines.add_argument('--egaroucid', metavar='PATH', help='Egaroucid for Console 7.8.2 executable; native console with game time control (standard 8x8 only)')
     parser.add_argument('--egaroucid-level', type=int, default=0, metavar='N', help='With --egaroucid: play Egaroucid level N (1..60) instead of game time control; 0 keeps time control. The per-turn cap still applies')
     parser.add_argument('--edax-eval', metavar='PATH', help='With --edax: eval.dat path; default is data/eval.dat beside the executable or its parent')
     parser.add_argument('--edax-clock-reserve-ms', type=int, metavar='MS', help='With --edax over xboard: clock kept back from the time sent to Edax, 750..60000 ms (default 750). Edax still sets its own move times; a larger value such as 3000 leaves time for network and connector delays near the end of a game')
     parser.add_argument('--edax-protocol', choices=('xboard', 'nboard'), default='xboard', help='With --edax: xboard (default since v1.4.8) or nboard, the connection used before v1.4.8 (the connector sets each turn\'s time; no pondering)')
-    # Since 2026-11-13 --engine always keeps one process per game. The old flag is accepted and ignored so existing commands keep working.
+    # Engines are always kept running since 2026-11-13. The old flag is accepted and ignored so existing commands keep working.
     parser.add_argument('--engine-persistent', action='store_true', help=argparse.SUPPRESS)
+    parser.add_argument('--engine-per-game', action='store_true', help='Run one engine process per game, as before v1.7.0: two of them in a match against a bot. Without it one engine plays both games of a match')
+    parser.add_argument('--engine-reuse-idle-s', type=float, metavar='S', help='Keep the engine of a finished match this many seconds for the next one (default %g; 0 stops it after every match). With --engine-per-game it works only for --engine and only when given' % ENGINE_IDLE_SEC)
+    parser.add_argument('--engine-reuse-max', type=int, default=2, help=argparse.SUPPRESS)   # how many of them at most
     parser.add_argument('--nboard-depth', type=int, default=0, help='Send "set depth N" to the NBoard engine, or "sd N" to Edax over xboard (0 = engine default)')
     parser.add_argument('--engine-name', help='Reported engine name, without commands or paths')
-    parser.add_argument('--engine-threads', type=int, metavar='N', help='Actual engine threads per game, shown on the bot record. Required for unattended --engine/--nboard; prompted on a terminal if omitted. With --edax/--egaroucid it is also passed to the engine (default 4 when the computer has more than 4 logical CPUs, otherwise 1)')
+    parser.add_argument('--engine-threads', type=int, metavar='N', help='Threads the engine uses. --engine/--nboard need this or --threads-total (prompted on a terminal if omitted). With --edax/--egaroucid it is passed to the engine (default 4 when the computer has more than 4 logical CPUs, otherwise 1)')
+    parser.add_argument('--threads-total', type=int, metavar='N', help='Threads for the two games of a match together, 1..8: the threads of the one engine that plays both. Default: --engine-threads; with --edax/--egaroucid and --engine-ponder on, twice that. --edax/--egaroucid are started with it and --engine gets it in every request as threads_total. With --engine-per-game it is only the limit the settings are checked against')
     parser.add_argument('--engine-hash-mb', type=float, metavar='MB', help='Hash-table capacity per engine in MB. With --edax/--egaroucid it sets the table to the largest power-of-two size not above MB (Edax -h, Egaroucid -hash) and reports that size; without it Edax keeps edax.ini and Egaroucid uses 32 MB. For other engines it is report only (0..1048576)')
-    parser.add_argument('--engine-ponder', choices=('on', 'off'), help='With --edax or --egaroucid, on lets the engine keep searching during the opponent\'s time (Edax -ponder on and "hard", Egaroucid -ponder); default off. Edax cannot ponder with --edax-protocol nboard. For other engines it only reports the setting')
+    parser.add_argument('--engine-ponder', choices=('on', 'off'), help='With --edax or --egaroucid, on lets the engine keep searching during the opponent\'s time (Edax -ponder on and "hard", Egaroucid -ponder); default off. This applies to games against people and to --engine-per-game: the one engine of a match against a bot goes from one game to the other and gets twice the threads instead. Edax cannot ponder with --edax-protocol nboard. For other engines it only reports the setting')
     parser.add_argument('--cpu-name', help='Optional reported CPU model')
     parser.add_argument('--max-think-seconds', type=float, default=10, help='Optional per-turn cap; default 10s, 0 uses the remaining game clock')
     parser.add_argument('--once-match', type=int, help='Only process this match; exit when finished, aborted, expired or rejected')
@@ -2025,6 +2640,13 @@ def main():
             parser.error('reported names must be at most 120 characters')
     if args.engine_threads is not None and not 1 <= args.engine_threads <= 1024:
         parser.error('--engine-threads must be 1..1024')
+    if args.threads_total is not None and not 1 <= args.threads_total <= MATCH_THREADS_MAX:
+        parser.error('--threads-total must be 1..%d: the two games of a match together may use at most %d threads'
+                     % (MATCH_THREADS_MAX, MATCH_THREADS_MAX))
+    if args.engine_reuse_idle_s is None:
+        args.engine_reuse_idle_s = 0 if args.engine_per_game else ENGINE_IDLE_SEC
+    if not 0 <= args.engine_reuse_idle_s <= 86400 or not 0 <= args.engine_reuse_max <= 100:
+        parser.error('--engine-reuse-idle-s must be 0..86400 and --engine-reuse-max 0..100')
     if args.engine_hash_mb is not None and (not math.isfinite(args.engine_hash_mb) or not 0 <= args.engine_hash_mb <= 1048576):
         parser.error('--engine-hash-mb must be finite and 0..1048576')
     if args.edax_clock_reserve_ms is not None:
@@ -2039,14 +2661,35 @@ def main():
     threads = resolve_engine_threads(args, parser)
     args.engine_threads = threads
     environment = {'cpu': detect_cpu(args.cpu_name), 'engine': engine_name, 'os': platform.system(), 'example_engine': False}
-    if threads:
-        environment['engine_threads'] = threads
     hash_args, hash_mb = adapter_hash_setting(args, parser)
     if hash_mb is None:
         hash_mb = configured_hash_mb(args)
     if hash_mb is not None:
         environment['hash_mb'] = hash_mb
     ponder = configured_ponder(args)
+    # v1.7.0: the two games of a match together may use at most 8 threads. By default one engine plays both, so its own
+    # threads are the total; match_threads is None with --engine-per-game.
+    match_threads = None if args.engine_per_game else match_engine_threads(args, ponder)
+    environment['engine_threads'] = match_threads or threads
+    if match_threads is not None:
+        if match_threads > MATCH_THREADS_MAX:
+            parser.error('these settings give the engine %d threads for the two games of a match together; at most %d are '
+                         'allowed (set --threads-total to 1..%d)' % (match_threads, MATCH_THREADS_MAX, MATCH_THREADS_MAX))
+        if ponder and (args.edax or args.egaroucid):
+            ponder = False
+            log('One engine plays both games of a match against a bot, so it does not think in the opponent\'s time there; '
+                'its threads there: %d. Games against people keep --engine-ponder on with --engine-threads %d.' % (match_threads, threads))
+    else:
+        total = per_game_threads_total(threads, ponder)
+        allowed = args.threads_total or MATCH_THREADS_MAX
+        advice = 'lower --engine-threads' + ('' if ponder is False else ', or set --engine-ponder off' if ponder else
+                                             ', or add --engine-ponder off if the engine never thinks in the opponent\'s time')
+        if total > allowed:
+            text = ('with --engine-per-game these settings count as %d threads for the two games of a match together; at most '
+                    '%d are allowed (%s)' % (total, allowed, advice))
+            if not args.engine:
+                parser.error(text)
+            log('Warning: ' + text)   # not refused: the engine may report smaller values with its moves
     if ponder is not None:
         environment['ponder'] = ponder
     try:
@@ -2058,16 +2701,20 @@ def main():
             if not evaluation:
                 raise ValueError('Edax eval.dat not found; specify --edax-eval PATH')
             xboard = args.edax_protocol == 'xboard'
-            command = [executable, '-xboard' if xboard else '-nboard', '-eval-file', evaluation, '-n-tasks', str(threads),
-                       '-ponder', 'on' if xboard and args.engine_ponder == 'on' else 'off'] + (hash_args or [])
+            def native_command(threads, ponder):
+                return [executable, '-xboard' if xboard else '-nboard', '-eval-file', evaluation, '-n-tasks', str(threads),
+                        '-ponder', 'on' if xboard and ponder else 'off'] + (hash_args or [])
         elif args.egaroucid:
-            command = [native_executable(args.egaroucid), '-quiet', '-noboard', '-showvalue', '-thread', str(threads)] + (hash_args or ['-hash', '20'])
-            if args.engine_ponder == 'on':
-                command.append('-ponder')
-            if args.egaroucid_level:
-                command += ['-level', str(args.egaroucid_level)]
+            executable = native_executable(args.egaroucid)
+            def native_command(threads, ponder):
+                return ([executable, '-quiet', '-noboard', '-showvalue', '-thread', str(threads)] + (hash_args or ['-hash', '20'])
+                        + (['-ponder'] if ponder else [])
+                        + (['-level', str(args.egaroucid_level)] if args.egaroucid_level else []))
         else:
-            command = shlex.split(args.engine or args.nboard, posix=not WINDOWS)
+            command = match_command = shlex.split(args.engine or args.nboard, posix=not WINDOWS)
+        if args.edax or args.egaroucid:
+            command = native_command(threads, args.engine_ponder == 'on')   # an engine that plays one game
+            match_command = native_command(match_threads or threads, False)   # v1.7.0: the one engine of a match
     except ValueError as error:
         parser.error(str(error))
     # The bundled example engine marks the bot as practising: the site leaves it out of automatic matches
@@ -2127,12 +2774,31 @@ def main():
     def report_engine_environment(reported):
         with environment_lock:
             merge_engine_environment(environment, reported)
+    def new_engine(command, ponder):
+        if args.edax:
+            if args.edax_protocol == 'xboard':
+                return EdaxEngine(command, args.nboard_depth, ponder, args.edax_clock_reserve_ms or EDAX_CLOCK_RESERVE_MS)
+            return EdaxNBoardEngine(command, args.nboard_depth)
+        if args.egaroucid:
+            return EgaroucidEngine(command, args.egaroucid_level)
+        return NBoardEngine(command, args.nboard_depth)
+    # v1.7.0: by default one engine plays both games of a match (match_engines). Games against people run an engine of their
+    # own: the same kind with --engine, the engine of --engine-per-game with the others. With --engine-per-game and
+    # --engine, match_engines only keeps finished engines for --engine-reuse-idle-s.
+    if args.engine:
+        match_engines = JsonEngines(command, report_engine_environment, match_threads, threads,
+                                    args.engine_reuse_idle_s, args.engine_reuse_max)
+    else:
+        match_engines = MatchEngines(lambda: new_engine(match_command, False), args.engine_reuse_idle_s, args.engine_reuse_max)
     def reported_environment():
         with environment_lock:
-            return dict(environment)
+            report = dict(environment)
+        # v1.7.0: worked out for every report, as the engine may announce protocol 2 or report its settings with a move.
+        report['threads_total'] = reported_threads_total(report, match_threads, args.engine and match_engines.two_boards)
+        return report
     # Games thinking at the same time follow "Max simultaneous games" in bot management (the bot's max_games),
-    # counted like the site: both boards of a bot match are one game and think together in one slot. So with
-    # max games 2 a bot match plus a human game run 3 engines. Set threads x (max games + 1) to fit your CPU.
+    # counted like the site: both boards of a bot match are one game in one slot. v1.7.0: one engine plays both, so with
+    # max games 2 a bot match plus a human game run 2 engines (3 with --engine-per-game).
     searches = {'limit': 2, 'games': {}}   # game (match id) -> searches running
     searches_changed = threading.Condition()
     timings = {}   # --timing-log: turn key -> local monotonic stamps
@@ -2173,17 +2839,17 @@ def main():
             raise TimeoutError('queued search cancelled or expired')
         if args.engine_threads:
             request['engine_threads'] = args.engine_threads   # engines may size their search to this
-        factory = (lambda: EdaxEngine(command, args.nboard_depth, args.engine_ponder == 'on',
-                                      args.edax_clock_reserve_ms or EDAX_CLOCK_RESERVE_MS) if args.edax_protocol == 'xboard'
-                   else EdaxNBoardEngine(command, args.nboard_depth)) if args.edax else (
-            (lambda: EgaroucidEngine(command, args.egaroucid_level)) if args.egaroucid else (
-            (lambda: NBoardEngine(command, args.nboard_depth)) if args.nboard else (
-            (lambda: PersistentJsonEngine(command, report_engine_environment)))))
         key = (request['match_id'], request['leg'], request.get('round_no'), request.get('room_created_at'))
         with engine_lock:
-            if key not in engines_by_game:
-                engines_by_game[key] = factory()
-            engine = engines_by_game[key]
+            engine = engines_by_game.get(key)
+            if engine is None:
+                if not args.engine_per_game and (args.engine or key[0] > 0):
+                    engine = match_engines.match((key[0],) + key[2:])   # v1.7.0: both games of a match share it
+                elif args.engine:
+                    engine = match_engines.take_idle() or PersistentJsonEngine(command, report_engine_environment)
+                else:
+                    engine = new_engine(command, args.engine_ponder == 'on')
+                engines_by_game[key] = engine
         return engine.move(request, deadline, cancel)
 
     jobs, submitted, failed = {}, set(), set()
@@ -2196,6 +2862,7 @@ def main():
     # The last agent_poll result, kept current with view "agent" stream events, and the server clock behind it
     # (server_now_ms and the local time it was taken) so remaining clocks are computed for "now".
     base, server_clock = None, None
+    ineligible_matches_logged = set()
     # v1.5.0: with the stream the state comes on connect; nothing to ask for before it (or STATE_WAIT_SEC) is due.
     last_poll, poll_every, poll_now = None, 0.0, stream is None
     # v1.4.9: extra safety polls (PollPlanner), whether the stream counts as up (set each round), and the clock of the
@@ -2418,7 +3085,7 @@ def main():
                     if searches['limit'] != wanted:
                         searches['limit'] = wanted
                         searches_changed.notify_all()
-                turns = current_turns(payload, my_id)
+                turns = current_turns(payload, my_id, ineligible_matches_logged)
                 for key, (future, cancel) in list(jobs.items()):
                     if key not in turns:
                         if key in undelivered:
@@ -2435,22 +3102,46 @@ def main():
                 active_games = {(int(m['id']), i, m.get('round_no'), m.get('room_created_at'))
                                 for m in payload.get('matches', []) if m.get('status') == 'running'
                                 for i, _ in enumerate((m.get('state') or {}).get('legs', [])[:2])}
+                ended_games = [(int(m['id']), i, m.get('round_no'), m.get('room_created_at'))
+                               for m in payload.get('matches', []) if m.get('status') == 'running'
+                               for i, leg in enumerate((m.get('state') or {}).get('legs', [])[:2])
+                               if leg.get('status') not in ('running', 'playing', 'active')]
                 with engine_lock:
                     retired = [engines_by_game.pop(k) for k in list(engines_by_game) if k not in active_games]
-                for engine in retired:
-                    engine.stop()
+                for engine in retired:   # v1.7.0: its process may play the next match (--engine-reuse-idle-s)
+                    if isinstance(engine, MatchEngine):
+                        engine.stop(keep=True)
+                    elif not (isinstance(engine, PersistentJsonEngine) and match_engines.keep_idle(engine)):
+                        engine.stop()
+                match_engines.drop_idle()
+                # v1.7.0: tell an engine that has both boards of a match which of them is over (only the first time counts).
+                with engine_lock:
+                    over = [(engines_by_game[k], k[1]) for k in ended_games if k in engines_by_game]
+                for engine, leg in over:
+                    if isinstance(engine, JsonMatchEngine):
+                        engine.end_board(leg)
                 submitted.intersection_update(turns)
                 failed.intersection_update(turns)
                 if challenge is not None:
-                    accepted = api.call('agent_accept', match_id=challenge)
-                    # v1.4.10: the answer carries this bot's view of the started match; use it instead of polling.
-                    started = accepted.get('match')
-                    if isinstance(started, dict) and started.get('status') == 'running' and fold_match(base, started):
-                        if any(m is started for m in base['matches']):
-                            planner.note_event(started, time.monotonic())
+                    action, match_id = challenge
+                    if action == 'reject':
+                        api.call('agent_reject', match_id=match_id)
+                        for match in payload.get('matches', []):
+                            if str(match.get('id')) == str(match_id):
+                                match['status'] = 'rejected'
+                                break
+                        log('Rejected match %s: only standard 60-second matches are accepted.' % match_id)
+                        wake.set()
                     else:
-                        poll_now = True
-                    wake.set()  # Start on the new boards at once.
+                        accepted = api.call('agent_accept', match_id=match_id)
+                        # v1.4.10: the answer carries this bot's view of the started match; use it instead of polling.
+                        started = accepted.get('match')
+                        if isinstance(started, dict) and started.get('status') == 'running' and fold_match(base, started):
+                            if any(m is started for m in base['matches']):
+                                planner.note_event(started, time.monotonic())
+                        else:
+                            poll_now = True
+                        wake.set()  # Start on the new boards at once.
                 busy = False
                 for key, request in turns.items():
                     if key in submitted or key in failed:
@@ -2660,6 +3351,8 @@ def main():
         executor.shutdown(wait=True, cancel_futures=True)
         for engine in engines_by_game.values():
             engine.stop()
+        match_engines.drop_idle(everything=True)
+        match_engines.wait_closed()
         if timing_file is not None:
             timing_file.close()
 

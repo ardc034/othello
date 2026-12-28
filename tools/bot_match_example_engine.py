@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Protocol-only example: choose the lowest-index legal move, not a strong bot."""
+"""Protocol-only example: choose the lowest-index legal move, not a strong bot.
+
+The connector (1.7.0) runs this one process for both games of a match. Every answer returns the "id" of its request with
+"protocol": 2, so the requests of both games come at once. Without those two keys they come one at a time.
+"""
 import json
 import sys
 
@@ -36,18 +40,41 @@ def choose(request):
     return moves[0] if moves else -1
 
 
+def answer(request):
+    try:
+        move = choose(request)
+    except (ValueError, TypeError, AttributeError):
+        print('Invalid engine request', file=sys.stderr, flush=True)
+        move = -1
+    reply = {'move': move, 'protocol': 2}
+    if isinstance(request, dict) and 'id' in request:   # connectors before 1.7.0 send no id
+        reply['id'] = request['id']
+    return reply
+
+
 def main():
-    # The connector keeps this process for the whole game: read one request line, answer one line, repeat.
-    # Do not read until end of input (sys.stdin.read() would wait forever). Flush after every answer.
+    # The connector keeps this process for both games of a match and may use it again for the next match: read one line,
+    # answer one line, repeat until the end of input. Do not exit when a game ends.
+    # Do not read until end of input first (sys.stdin.read() would wait forever). Flush after every answer.
+    #
+    # A real engine reads this input in one thread and searches in others, because lines also come during a search:
+    #   a request    "match_id" and "leg" (0 or 1) tell which game it is; keep each game's own state under that pair and
+    #                share the rest (evaluation, hash table). Use at most "threads_total" threads for both games together,
+    #                split as you like. Answers may go out in any order.
+    #   "cancel"     stop the search of request "id" and answer it at once with the best move so far. That answer is
+    #                dropped, but it shows that the engine is alive.
+    #   "end"        the game "match_id"/"leg" is over: its state can go.
+    # This example answers at once and remembers nothing, so it has nothing to stop or to clear.
     for line in sys.stdin:
         if not line.strip():
             continue
         try:
-            move = choose(json.loads(line[:16385]))
-        except (ValueError, TypeError, AttributeError):
-            print('Invalid engine request', file=sys.stderr, flush=True)
-            move = -1
-        print(json.dumps({'move': move}), flush=True)
+            request = json.loads(line[:16385])
+        except ValueError:
+            request = None
+        if isinstance(request, dict) and 'type' in request:
+            continue   # "cancel", "end", or a line of a later connector
+        print(json.dumps(answer(request)), flush=True)
 
 
 if __name__ == '__main__':

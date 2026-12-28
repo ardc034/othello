@@ -100,7 +100,10 @@ Also, when ran on [OthelloClub's](https://othelloclub.com/en) [FlipLab](https://
 
 ```bash
 export FS_BOT_TOKEN=...    # PowerShell: $env:FS_BOT_TOKEN = "..."  (never commit it)
-python tools/bot_match_client.py --engine "python tools/az_engine.py" --engine-threads 1 --engine-name AlphaFlip
+python tools/bot_match_client.py --engine "python tools/az_engine.py" --threads-total 1 --engine-name AlphaFlip
 ```
 
 `az_engine.py` options: `--model PATH`, `--sims N` (400), `--move-time S` (3.0).
+The v1.7 connector uses one engine process for both games in a bot match; AlphaFlip answers the two games one at a time and uses one thread total.
+It accepts only standard matches with a 60-second clock and rejects other incoming matches.
+If a non-matching game is already running, the connector skips its moves.

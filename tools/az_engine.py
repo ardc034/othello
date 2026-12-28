@@ -2,7 +2,7 @@
 """FlipSight JSON-lines engine wrapping the AlphaZero bot (bots/alphaflip.py).
 
 Run through the connector:
-    python tools/bot_match_client.py --engine "python tools/az_engine.py" --engine-threads 1
+    python tools/bot_match_client.py --engine "python tools/az_engine.py" --threads-total 1
 
 Options:
     --model PATH      weights to load (default: checkpoints/az_latest.pt, else newest .pt in checkpoints/ or the project root)
