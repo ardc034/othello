@@ -40,11 +40,12 @@ Choose the bot, its strength, and whether you go first (black) or second (white)
 | Bot | Strength setting | Default | Max |
 | --- | --- | --- | --- |
 | AlphaFlip (`az_final.pt`) | Simulations | 400 | 2000 |
+| AlphaFlip + endgame solver | Simulations | 400 | 2000 |
 | MCTS | Iterations | 1000 | 10000 |
 | Minimax (positional) | Search depth | 4 | 7 |
 | Minimax (disc count) | Search depth | 4 | 7 |
 
-Bots and limits are defined in `BOTS` in `web/pages/browser.py`.
+Bots and limits are defined in `BOTS` in `web/pages/browser.py`. AlphaFlip + endgame solver switches to full-depth disc-count minimax with 10 or fewer empty squares. The webpage runs in Pyodide, so this bot uses the Python solver instead of launching the native C++ executable.
 
 `.github/workflows/pages.yml` builds and deploys the site to GitHub Pages on every push to `main` (needs Settings > Pages > Source: GitHub Actions).
 
@@ -80,7 +81,7 @@ g++ -std=c++20 -O2 .\cpp_solver\solver.cpp -o .\cpp_solver\solver.exe
 g++ -std=c++20 -O2 cpp_solver/solver.cpp -o cpp_solver/solver
 ```
 
-The browser bot runs in Pyodide and continues to use PUCT.
+The browser's AlphaFlip + endgame solver option uses Python full-depth minimax instead, because it runs in Pyodide.
 
 ## Tests
 

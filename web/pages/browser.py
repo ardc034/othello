@@ -13,9 +13,13 @@ from mcts import mcts
 from minimax import minimax, minimax_positional
 from puct import encode, search_gen
 
+ENDGAME_EMPTY_THRESHOLD = 20
+
 # "strength" is simulations, iterations or search depth, depending on the bot.
 BOTS = {
     "alphaflip": {"name": "AlphaFlip", "strength": "Simulations", "default": 400, "max": 2000},
+    "alphaflip-solver": {
+        "name": "AlphaFlip + endgame solver", "strength": "Simulations", "default": 400, "max": 2000},
     "mcts": {"name": "MCTS", "strength": "Iterations", "default": 1000, "max": 10000},
     "minimax-positional": {
         "name": "Minimax (positional)", "strength": "Search depth", "default": 4, "max": 7},
@@ -57,6 +61,11 @@ async def alphaflip(game, sims):
 
 async def choose(bot, game, n):
     if bot == "alphaflip":
+        return await alphaflip(game, n)
+    if bot == "alphaflip-solver":
+        empty_count = sum(cell == 0 for row in game.board for cell in row)
+        if empty_count <= ENDGAME_EMPTY_THRESHOLD:
+            return minimax(game, game.current_player, empty_count)[1]
         return await alphaflip(game, n)
     if bot == "mcts":
         return mcts(game, n)

@@ -20,7 +20,7 @@ import torch.nn.functional as F
 
 from .puct import AFNode, encode, expand_gen, run, run_batch, search_gen, simulate_gen
 
-ENDGAME_EMPTY_THRESHOLD = 10
+ENDGAME_EMPTY_THRESHOLD = 20
 
 
 def solve_endgame(game):
