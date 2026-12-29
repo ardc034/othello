@@ -26,7 +26,15 @@ sys.path.insert(0, ROOT)
 import torch  # noqa: E402
 
 from engine import BLACK, WHITE, EMPTY, OthelloGame  # noqa: E402
-from bots.alphaflip import Net, AFNode, as_evaluator, expand, simulate  # noqa: E402
+from bots.alphaflip import (  # noqa: E402
+    ENDGAME_EMPTY_THRESHOLD,
+    Net,
+    AFNode,
+    as_evaluator,
+    expand,
+    simulate,
+    solve_endgame,
+)
 
 torch.set_num_threads(1)
 
@@ -81,6 +89,12 @@ def choose(req, net, args):
         return {'move': next(iter(mine))}
 
     start = time.monotonic()
+    if sum(v == EMPTY for v in board) <= ENDGAME_EMPTY_THRESHOLD:
+        move = solve_endgame(game)
+        used = int((time.monotonic() - start) * 1000)
+        print(f'endgame solver in {used} ms', file=sys.stderr, flush=True)
+        return {'move': to_index(move), 'used_ms': used}
+
     remaining = req.get('remaining_ms')
     budget = args.move_time
     if type(remaining) is int:

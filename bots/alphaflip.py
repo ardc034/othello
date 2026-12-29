@@ -9,12 +9,65 @@ yield an (evaluator, position) request whenever they need the network and expect
 side by side and evaluates their requests together (Evaluator.evaluate_many), which is about
 twice as fast per position. The encoding and the generators are in puct.py.
 """
+import os
+import subprocess
+from pathlib import Path
+
 import numpy as np
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
 from .puct import AFNode, encode, expand_gen, run, run_batch, search_gen, simulate_gen
+
+ENDGAME_EMPTY_THRESHOLD = 10
+
+
+def solve_endgame(game):
+    root = Path(__file__).resolve().parents[1]
+    executable = root / "cpp_solver" / ("solver.exe" if os.name == "nt" else "solver")
+    me = 0
+    opp = 0
+    empty_count = 0
+
+    for row in range(8):
+        for col in range(8):
+            bit = 1 << (row * 8 + col)
+            if game.board[row][col] == game.current_player:
+                me |= bit
+            elif game.board[row][col] == -game.current_player:
+                opp |= bit
+            else:
+                empty_count += 1
+
+    try:
+        result = subprocess.run(
+            [str(executable), f"{me:016x}", f"{opp:016x}", str(empty_count)],
+            capture_output=True,
+            check=True,
+            text=True,
+        )
+    except FileNotFoundError as error:
+        raise RuntimeError(
+            f"Endgame solver executable not found at {executable}; "
+            "build it with the command in README.md."
+        ) from error
+    except subprocess.CalledProcessError as error:
+        raise RuntimeError(
+            f"Endgame solver failed: {error.stderr.strip() or error.returncode}"
+        ) from error
+
+    try:
+        square = int(result.stdout.strip())
+    except ValueError as error:
+        raise RuntimeError(f"Endgame solver returned invalid output: {result.stdout!r}") from error
+
+    if not 0 <= square < 64:
+        raise RuntimeError(f"Endgame solver returned invalid move index: {square}")
+    move = divmod(square, 8)
+    if move not in game.legal_moves():
+        raise RuntimeError(f"Endgame solver returned illegal move: {move}")
+    return move
 
 
 # network
@@ -176,6 +229,8 @@ class AZBot:
         self.sims = sims
 
     def think(self, game):
+        if sum(cell == 0 for row in game.board for cell in row) <= ENDGAME_EMPTY_THRESHOLD:
+            return solve_endgame(game)
         root = yield from search_gen(game, self.ev, self.sims)
         return max(root.children, key=lambda c: c.N).move
 

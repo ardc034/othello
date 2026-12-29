@@ -70,6 +70,18 @@ python arena.py                                              # tournament: edit 
 
 Bot names: `random`, `minimax-4`, `minimax-positional-4`, `mcts-N`, `az-N` (default model, N sims), `path.pt@sims`.
 
+Native Python bots, including `az_bot` and the FlipSight `az_engine`, search with PUCT until 10 or fewer empty squares remain, then use the exact C++ solver. Build it once from the project root:
+
+```bash
+# Windows (g++ with C++20)
+g++ -std=c++20 -O2 .\cpp_solver\solver.cpp -o .\cpp_solver\solver.exe
+
+# Linux/macOS
+g++ -std=c++20 -O2 cpp_solver/solver.cpp -o cpp_solver/solver
+```
+
+The browser bot runs in Pyodide and continues to use PUCT.
+
 ## Tests
 
 ```bash
